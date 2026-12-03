@@ -41,6 +41,15 @@ describe("key persistence", () => {
 		assert.equal(authStore.authVars().DEEPGRAM_API_KEY, "dg-key-1234567890");
 	});
 
+	it("a save keeps the backup's other keys when auth.json is missing, and refuses when it is corrupt", () => {
+		authStore.setAuthVar("TAVILY_API_KEY", "tvly-test");
+		assert.equal(authStore.authVars().DEEPGRAM_API_KEY, "dg-key-1234567890");
+		fs.writeFileSync(process.env.LH_AUTH_FILE!, "{ not json");
+		assert.throws(() => authStore.setAuthVar("TAVILY_API_KEY", "tvly-new"), /storage unavailable/);
+		assert.equal(authStore.authVars().TAVILY_API_KEY, "tvly-test");
+		fs.rmSync(process.env.LH_AUTH_FILE!);
+	});
+
 	it("a deleted key stays deleted (the backup follows every write)", () => {
 		authStore.deleteAuthVar("DEEPGRAM_API_KEY");
 		fs.rmSync(process.env.LH_AUTH_FILE!);
