@@ -35,14 +35,14 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 	let rejectCore!: (error: Error) => void;
 	const coreSettings = new Promise<Response>((_resolve, reject) => { rejectCore = reject; });
 	const listing = { id: "synthetic", name: "Synthetic", author: "Fixture", description: "Test listing", repository: "fixture/synthetic", releases: [] };
-	const offer: CommunityOffer = { listing, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64) } };
+	const offer: CommunityOffer = { listing, action: "Install", uninstallable: false, release: { version: "1.0.0", apiVersion: 1, minAppVersion: "0.7.0", publishedAt: "2026-10-01T00:00:00Z", tag: "v1.0.0", asset: "fixture.zip", sha256: "a".repeat(64), readme: { commit: "b".repeat(40), path: "docs/README.md" } } };
 	const installedOffer: CommunityOffer = { listing: { ...listing, id: "backend", name: "ZZ Backend" }, release: offer.release, action: null, uninstallable: false };
 	const managedOffer: CommunityOffer = { listing: { ...listing, id: "managed", name: "ZZZ Managed" }, release: offer.release, action: null, uninstallable: true };
 	let communityEnabled = true, catalogReads = 0, managedInstalled = true, catalogUnavailable = false;
 	const readmeReads: string[] = [];
 	let finishFirstReadme!: (response: Response) => void;
 	const firstReadme = new Promise<Response>(resolve => { finishFirstReadme = resolve; });
-	const readmeResponse = (markdown: string | null) => Response.json({ repository: listing.repository, commit: "b".repeat(40), path: markdown === null ? null : "docs/README.md", markdown });
+	const readmeResponse = (markdown: string | null) => Response.json({ repository: listing.repository, commit: "b".repeat(40), path: markdown === null ? null : "docs/README.md", markdown, ...(markdown === null ? {} : { images: ["docs/screenshot.png"] }) });
 	let replyToInstall!: (response: Response) => void;
 	const pendingInstall = new Promise<Response>(resolve => { replyToInstall = resolve; });
 	Object.assign(globalThis, { window: dom.window, self: dom.window, document: dom.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element,
@@ -51,7 +51,7 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 			if (url.startsWith("/api/plugin-catalog/") && url.includes("?sha256=")) {
 				readmeReads.push(url);
 				if (readmeReads.length === 1) return firstReadme;
-				return readmeResponse(url.includes("/synthetic?") ? "# Fixture README\n\n[Guide](guide.md)" : null);
+				return readmeResponse(url.includes("/synthetic?") ? "# Fixture README\n\n[Guide](guide.md)\n\n<p align=\"center\"><img src=\"screenshot.png\" alt=\"Preview\" /></p>\n\n![External image](https://example.org/image.png)" : null);
 			}
 			coreRequests.push(String(url)); return coreSettings;
 		}, IS_REACT_ACT_ENVIRONMENT: true });
@@ -146,8 +146,21 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		assert.deepEqual(readmeReads, [], "no snapshot requests in the grid");
 		assert.equal(document.querySelector(install), null, "install actions are never on cards");
 		assert.doesNotMatch(document.querySelector(card)!.textContent!, /1\.0\.0|Oct|Plugin bugs|Listing problem/);
+		const listHeader = `${dialog} [data-testid="community-plugin-list-header"]`;
+		const detailHeader = `${dialog} [data-testid="community-plugin-detail-header"]`;
+		const detailScroll = `${dialog} [data-testid="community-plugin-detail-scroll"]`;
+		const credit = `${dialog} [data-testid="community-plugin-credit"]`;
+		assert.ok(document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
+		assert.ok(document.querySelector(credit)?.classList.contains("mt-auto"));
+		await key("Tab"); assert.equal(document.activeElement, document.querySelector(`${listHeader} [aria-label="Close Browse"]`));
 		await key("Tab"); assert.equal(document.activeElement, document.querySelector(card));
 		await click(card);
+		assert.equal(document.querySelector(listHeader)?.lastElementChild?.getAttribute("aria-label"), "Back to catalog", "Back sits at the pane divider after Search");
+		assert.ok(document.querySelector(`${detailHeader} [aria-label="Close Browse"]`));
+		assert.equal(document.querySelector(`${detailHeader} h3`)?.textContent, "Synthetic");
+		assert.ok(document.querySelector(`${detailHeader} h3`)?.classList.contains("text-2xl"), "title matches Settings");
+		assert.equal(document.querySelector(`${detailScroll} [aria-label="Close Browse"]`), null, "close is outside the scrollable details");
+		assert.ok([...document.querySelectorAll(`${detailScroll} a`)].some(a => a.textContent === "Report security issue"));
 		assert.ok(document.querySelector(detail)?.textContent?.includes("v1.0.0"));
 		assert.ok(document.querySelector(`${detail} time[datetime="2026-10-01T00:00:00Z"]`));
 		assert.equal(document.querySelector(card)?.getAttribute("aria-current"), "true");
@@ -160,6 +173,9 @@ it("dedicated plugin settings pages cover schema/custom/empty/loading/error, dee
 		const readme = `${detail} [data-testid="community-plugin-readme"]`;
 		assert.match(document.querySelector(readme)!.textContent!, /Fixture README/);
 		assert.equal(document.querySelector(`${readme} a`)?.getAttribute("href"), `https://github.com/${listing.repository}/blob/${"b".repeat(40)}/docs/guide.md`);
+		assert.equal(document.querySelector(`${readme} img`)?.getAttribute("src"), `/api/plugin-catalog/synthetic/image?${new URLSearchParams({ sha256: offer.release!.sha256, repository: listing.repository, commit: "b".repeat(40), readmePath: "docs/README.md", path: "docs/screenshot.png" })}`);
+		assert.equal(document.querySelectorAll(`${readme} img`).length, 1);
+		assert.ok(document.querySelector(readme)?.textContent?.includes("External image"));
 		await act(async () => { finishFirstReadme(readmeResponse("Obsolete response")); });
 		assert.doesNotMatch(document.querySelector(readme)!.textContent!, /Obsolete response/);
 		(document.querySelector(install) as HTMLElement).focus();

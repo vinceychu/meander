@@ -97,6 +97,41 @@ restart. There is no hot replacement, separate development registration, runtime
 installation, root-manifest fallback or automatic community updater. Build cleanup must
 never reach sibling data or follow symlinked/misplaced data inside build output.
 
+The website repository owns the public community catalog and its pinned release metadata.
+Browse reads `https://learnharness.ai/community-plugins.json` (schema version 1);
+there is no app-side listing seed. The app's parser and Core ID list define the
+consumer contract: `tsx scripts/sync-community-catalog.ts [--check] <website-checkout>`
+validates the feed in place and generates the website's `plugins/catalog-contract.js`.
+It never copies or changes listing data. The website maintainer README documents
+curation and publication.
+
+Browse chooses the highest compatible listed release and refetches the catalog before
+installing. It verifies the pinned public GitHub ZIP against its SHA-256, package
+identity, manifest compatibility and built layout; see the package convention in
+[plugin-authoring.md](plugin-authoring.md). Install leaves the plugin off; updating
+requires a disabled, unchanged catalog build from the same repository, and requires
+restart before explicit Enable. Delisting affects later catalog installs, not existing
+local builds. There is no offline install fallback.
+
+A release may declare `readme: { commit, path }`, where the commit is the 40-character
+Git SHA resolved from the release tag and path is a canonical repository-relative README
+file. Opening details fetches that exact file on demand via the app server from
+`raw.githubusercontent.com`, capped at 128 KiB of UTF-8. Links resolve against the
+pinned GitHub document. The catalog-only Markdown profile supports common sanitized
+GitHub HTML and static PNG/JPEG images; scripts, custom styles, frames, active embeds,
+plugin renderers and external image hosts are excluded. Image references resolve only
+within the selected repository and commit. The server extracts at most 12 distinct
+referenced image paths from the pinned README; the sanitized renderer intersects its
+image references with that set. Image requests must match the displayed document's
+repository, commit and README path as well as the current release checksum, so a
+metadata-only feed update cannot mix screenshots from different commits.
+Each image is fetched lazily through the server, capped at 1 MiB, 4096 pixels per axis
+and 8 million pixels, with a fixed raster MIME type. Unsupported or failed images show
+alt text rather than fetching the original URL. Session and startup rendering are unchanged.
+Releases without `readme` retain the transitional website snapshot at
+`community-plugins/<id>/<release.sha256>.json` (256 KiB JSON, 128 KiB Markdown);
+these snapshots do not enable image fetching. Documentation failure never blocks install.
+
 Catalog Uninstall removes only the verified, unchanged build of a disabled community
 plugin. The host retains its catalog provenance and disabled choice; a directory left
 with saved data but no build is not an installed plugin. Installing the same catalog
@@ -108,7 +143,10 @@ without fetching the remote catalog, including if a listing is removed or the fe
 unavailable. Restricted mode hides Installed and Browse for this release.
 Uninstall does not remotely revoke any code and cannot undo prior
 plugin effects; these are local, single-host lifecycle operations, not filesystem
-transactions.
+transactions. Publication is serialized within one host, not across processes or
+editors sharing a profile. Close all hosts before manually recovering a crash-leftover
+`.catalog-stage-*/old-dist`; preserve staging contents and plugin data until the
+installed build and state are understood.
 
 Backend activation is server-owned, frontend activation window-owned, view mounts
 independently scoped. Abort and returned/registered cleanup revoke owned registrations,
