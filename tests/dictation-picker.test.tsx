@@ -243,6 +243,8 @@ for (const source of ["none", "file", "env"] as const) test(`Language is below t
 	assert.equal(byTest("dictation-setup-hint").querySelector("a")!.textContent, "Deepgram API key");
 	assert.equal(byTest("dictation-setup-hint").querySelectorAll("a").length, 1);
 	assert.ok(rows[1]!.querySelector(".font-medium")!.className.includes("text-sm font-medium text-foreground"));
+	// The row sets the speech-to-text language, not the app language.
+	assert.equal(rows[1]!.querySelector(".font-medium")!.textContent, "Dictation language");
 	assert.equal(trigger().disabled, false, "language is independent of key ownership");
 	await click(byTest("key-deepgram_api_key-row"));
 	if (source !== "env") assert.ok(byTest("key-deepgram_api_key-editor"));

@@ -136,7 +136,7 @@ describe("the shared settings dropdown trigger", () => {
 describe("Providers settings-label typography", () => {
 	it("Language uses the standard sans SettingsRow label without changing its trigger", () => {
 		const html = renderToStaticMarkup(<DictationLanguageSetting />);
-		assert.ok(html.includes('<span class="block text-sm font-medium text-foreground">Language</span>'));
+		assert.ok(html.includes('<span class="block text-sm font-medium text-foreground">Dictation language</span>'));
 		assert.ok(tagOf(html, "dictation-language").includes("text-sm"));
 	});
 
