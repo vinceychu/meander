@@ -3,14 +3,15 @@
  * auth.json map at config.AUTH_FILE — the SAME file the Electron app has
  * always hand-edited (owner decision: option A — same file, env-located,
  * zero migration). 0600, atomic writes, hand-edits keep working (the file
- * is re-read from disk on every access).
+ * is re-read from disk on every access). Reserved endpoint-bound metadata
+ * is kept in the same record but excluded from ordinary env-key projection.
  *
- * The server (src/server/keys.ts) is the only intended writer: it applies
- * shape validation before setAuthVar and env precedence on top of
- * authVars(). Ordinary reads never throw (absent/corrupt file = the
- * backup copy, or {} = "no keys yet"); every write reads strictly (only an
- * absent file starts from the backup or {})
- * so an unreadable or corrupt record is never overwritten as {}.
+ * The server applies shape validation before ordinary key writes and env
+ * precedence on top of authVars(). Endpoint-bound custom credentials use
+ * their dedicated atomic writers below. Ordinary key reads fall back to
+ * the backup when the primary file is absent or corrupt. Strict reads
+ * use the backup only when the primary file is absent, so writes cannot
+ * overwrite an unreadable or corrupt record as {}.
  * All writes preserve unrelated JSON values, including entries not yet
  * understood by this version. Only the ordinary read projection filters
  * out non-string values.
@@ -28,6 +29,11 @@ import { writeFileAtomicSync } from "./atomic-write.ts";
  *  missing or corrupt (a bad hand-edit, a half-finished copy), the keys
  *  come back from here instead of looking like "no keys yet". */
 const BACKUP_FILE = () => path.join(path.dirname(AUTH_FILE), "auth.backup.json");
+
+/** Custom transcription credentials are private to their one API base URL.
+ * Never project the record into the ordinary key inventory or environment. */
+const CUSTOM_STT_AUTH = "LH_CUSTOM_STT_AUTH";
+export interface CustomSttAuth { baseUrl: string; key: string }
 
 /** Storage failures happen before the atomic replacement commits. The
  * HTTP adapter may report that no changes were saved without disclosing
@@ -99,7 +105,7 @@ function readBackup(): Record<string, unknown> | null {
 /** The ordinary string projection: non-string values drop. */
 function stringVars(raw: Record<string, unknown>): Record<string, string> {
 	return Object.fromEntries(
-		Object.entries(raw).filter(([, v]) => typeof v === "string") as [string, string][],
+		Object.entries(raw).filter(([name, v]) => name !== CUSTOM_STT_AUTH && typeof v === "string") as [string, string][],
 	);
 }
 
@@ -164,7 +170,7 @@ function readCustomMap(): Record<string, unknown> {
 	return map;
 }
 function assertOrdinaryVar(name: string): void {
-	if (name === CUSTOM_AUTH_BINDING || name === CUSTOM_PROVIDER.envVar) throw new Error("Use the custom endpoint editor");
+	if (name === CUSTOM_AUTH_BINDING || name === CUSTOM_PROVIDER.envVar || name === CUSTOM_STT_AUTH) throw new Error("Use the custom endpoint editor");
 }
 /** One immutable file snapshot. Keyless callers never invoke fileKey(). */
 export function readCustomAuth() {
@@ -179,5 +185,27 @@ export function writeCustomAuth(binding: CustomAuthBinding | undefined, fileKey:
 	else Object.defineProperty(map, CUSTOM_PROVIDER.envVar, { value: fileKey, enumerable: true, configurable: true, writable: true });
 	if (binding === undefined) delete map[CUSTOM_AUTH_BINDING];
 	else Object.defineProperty(map, CUSTOM_AUTH_BINDING, { value: JSON.stringify(binding), enumerable: true, configurable: true, writable: true });
+	writeMap(map);
+}
+
+/** Read the bound credential from one snapshot; malformed/absent records are
+ * unusable. Strict writes preserve unrelated entries in the auth file. */
+export function readCustomSttAuth(): CustomSttAuth | undefined {
+	try {
+		const raw = readStoredMap()[CUSTOM_STT_AUTH];
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+		const { baseUrl, key } = raw as Record<string, unknown>;
+		if (typeof baseUrl !== "string" || typeof key !== "string" || !/^[!-~]{1,8192}$/.test(key)) return undefined;
+		return { baseUrl, key };
+	} catch { return undefined; }
+}
+
+export function writeCustomSttAuth(credential: CustomSttAuth | undefined): void {
+	const map = readStoredMap();
+	if (credential) map[CUSTOM_STT_AUTH] = credential;
+	else {
+		if (!Object.hasOwn(map, CUSTOM_STT_AUTH)) return;
+		delete map[CUSTOM_STT_AUTH];
+	}
 	writeMap(map);
 }
