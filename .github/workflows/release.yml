@@ -127,7 +127,7 @@ jobs:
           # Retry only that flake; any other failure stops at once.
           for attempt in 1 2 3; do
             npx electron-builder ${{ matrix.builder_args }} --publish always 2>&1 | tee builder.log && exit 0
-            grep -q "Resource busy" builder.log && [ "$attempt" -lt 3 ] || exit 1
+            grep -q "hdiutil: .*Resource busy" builder.log && [ "$attempt" -lt 3 ] || exit 1
             echo "::warning::hdiutil was busy on attempt $attempt; retrying"
             sleep 30
           done
