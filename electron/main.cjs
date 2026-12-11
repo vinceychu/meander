@@ -30,6 +30,7 @@ const macSelfUpdate = require("./mac-self-update.cjs");
 const linuxDesktopEntry = require("./linux-desktop-entry.cjs");
 const serveMode = require("./serve-mode.cjs");
 const { pickAttachmentPath } = require("./attachment-picker.cjs");
+const { attachContextMenu } = require("./context-menu.cjs");
 const { createChatGPT, fileStore } = require("./chatgpt.cjs");
 const { attachChatGPTChild, trustedSender, chatGPTControl } = require("./chatgpt-ipc.cjs");
 const { createSubscriptions, loadSubscriptionSDK } = require("./subscriptions.cjs");
@@ -429,6 +430,7 @@ function createWindow(url, beforeLoad) {
 		openExternalLink(target);
 		return { action: "deny" };
 	});
+	attachContextMenu(win, { Menu });
 
 	beforeLoad?.(win);
 	void win.loadURL(url);
