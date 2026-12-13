@@ -343,11 +343,8 @@ export function AppearanceSection({
 	return (
 		<>
 			<SettingsRow label="Mode" hint="This device" testid="row-mode">
-				<ThinSelect value={theme.mode ?? resolvedMode} ariaLabel="mode" onChange={(v) => theme.setMode(v as ThemeMode)} testid="select-mode">
-					<option value="dark">Night</option>
-					<option value="light">Day</option>
-					<option value="system">Match system</option>
-				</ThinSelect>
+				<ThinSelect value={theme.mode ?? resolvedMode} ariaLabel="mode" onChange={(v) => theme.setMode(v as ThemeMode)} testid="select-mode"
+					options={[{ value: "dark", label: "Night" }, { value: "light", label: "Day" }, { value: "system", label: "Match system" }]} />
 			</SettingsRow>
 			<ThemeCards
 				themes={themes}

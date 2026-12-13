@@ -376,7 +376,9 @@ describe("AppearanceSection (thin SSR)", () => {
 	it("mode is a live Night / Day / Match system control (light/dark switch, 2026-11-06)", () => {
 		const html = renderToStaticMarkup(<AppearanceSection appearance={undefined} onSectionChange={() => {}} />);
 		assert.ok(!tagOf(html, "select-mode").includes("disabled"), "mode select enabled");
-		assert.ok(html.includes(">Night<") && html.includes(">Day<") && html.includes(">Match system<"));
+		// App-menu dropdown (upstream #1408): the closed trigger shows only the current choice.
+		assert.match(tagOf(html, "select-mode"), /data-thin-select/);
+		assert.ok(/>(Night|Day|Match system)</.test(html.slice(html.indexOf('data-testid="select-mode"'))), "mode trigger shows the current choice");
 		assert.ok(!tagOf(html, "row-mode").includes("opacity-40"), "mode row not dimmed");
 	});
 

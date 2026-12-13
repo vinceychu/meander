@@ -63,10 +63,8 @@ export function CoursesSection({
 					ariaLabel="Default problem mode"
 					testid="courses-default-mode-select"
 					onChange={(next) => void onSectionChange({ ...courses, defaultMode: next === "vscode" ? "vscode" : "app" })}
-				>
-					<option value="app">In the app</option>
-					<option value="vscode">In VS Code</option>
-				</ThinSelect>
+					options={[{ value: "app", label: "In the app" }, { value: "vscode", label: "In VS Code" }]}
+				/>
 			</SettingsRow>
 		</div>
 	);
