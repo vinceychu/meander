@@ -68,7 +68,7 @@ export function SettingsRow({
 	testid,
 	dimmed,
 }: {
-	label: string;
+	label: ReactNode;
 	hint?: ReactNode;
 	children: React.ReactNode;
 	testid?: string;
@@ -203,6 +203,7 @@ export function ThinSelect({
 	ariaLabel,
 	testid,
 	disabled,
+	className,
 }: {
 	value: string;
 	onChange: (next: string) => void;
@@ -210,6 +211,7 @@ export function ThinSelect({
 	ariaLabel: string;
 	testid?: string;
 	disabled?: boolean;
+	className?: string;
 }) {
 	return (
 		<select
@@ -220,7 +222,7 @@ export function ThinSelect({
 			onChange={(e) => onChange(e.target.value)}
 			className={cn(
 				"h-7 rounded-sm border border-border bg-background px-1.5 text-sm text-foreground outline-none",
-				disabled && "cursor-not-allowed",
+				disabled && "cursor-not-allowed", className,
 			)}
 		>
 			{children}
