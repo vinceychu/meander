@@ -259,10 +259,12 @@ export function NotesApp() {
 		try {
 			const r = await api<{ content: string; mtime: number }>(`/api/notes/file?path=${encodeURIComponent(path)}`);
 			textCache.current.set(path, r.content);
+			// A note can ask to open in reading view (front matter `meander-view: reading`): long reference tables read badly in the editor.
+			const wantsReading = !reload && String(Notes.parseFrontmatter(r.content).props["meander-view"] ?? "") === "reading";
 			setTabs((ts) =>
 				ts.map((t) =>
 					t.id === id
-						? { ...t, text: r.content, saved: r.content, mtime: r.mtime, loaded: true, conflict: null, nonce: reload ? t.nonce + 1 : t.nonce }
+						? { ...t, text: r.content, saved: r.content, mtime: r.mtime, loaded: true, conflict: null, nonce: reload ? t.nonce + 1 : t.nonce, ...(wantsReading ? { mode: "reading" as Mode } : {}) }
 						: t,
 				),
 			);
