@@ -1076,7 +1076,18 @@ async function serveMain() {
 		const child = serverProcess;
 		stopping = true;
 		serverProcess = null;
-		const install = () => autoUpdater.quitAndInstall(true, false);
+		// quitAndInstall can fail (AppImage: spawnSync ENOBUFS) after the
+		// server is already stopped: never linger without a server. Exit
+		// non-zero so systemd restarts us on whatever app file is in place.
+		const install = () => {
+			setTimeout(() => app.exit(1), 15000).unref?.();
+			try {
+				autoUpdater.quitAndInstall(true, false);
+			} catch (err) {
+				log(`serve: install failed (${err?.message ?? err}) — exiting for restart`);
+				app.exit(1);
+			}
+		};
 		if (!child || child.exitCode !== null) return install();
 		const force = setTimeout(() => child.kill("SIGKILL"), 5000);
 		child.once("exit", () => {
@@ -1091,7 +1102,10 @@ async function serveMain() {
 	if (process.env.APPIMAGE) {
 		serveMode.watchReplaced(process.env.APPIMAGE, () => {
 			log("serve: the app file was updated — exiting for restart");
-			stopAndExit(0);
+			// An update install may already have stopped the server (and set
+			// `stopping`), so stopAndExit would no-op: exit directly then.
+			if (stopping && !serverProcess) app.exit(1);
+			else stopAndExit(0);
 		});
 	}
 }
