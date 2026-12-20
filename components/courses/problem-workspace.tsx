@@ -384,6 +384,11 @@ function CodeEditor({
 	const parent = useRef<HTMLDivElement>(null);
 	const onChangeRef = useRef(onChange);
 	onChangeRef.current = onChange;
+	// The starting text only: the editor owns the document after mount.
+	// Re-creating the view when `initial` changed (every keystroke, since the
+	// parent echoes edits back) reset the cursor to the top. A different file
+	// remounts via its `key`.
+	const initialRef = useRef(initial);
 
 	useEffect(() => {
 		const extensions: Extension[] = [
@@ -404,11 +409,11 @@ function CodeEditor({
 			}),
 		];
 		const view = new EditorView({
-			state: EditorState.create({ doc: initial, extensions }),
+			state: EditorState.create({ doc: initialRef.current, extensions }),
 			parent: parent.current!,
 		});
 		return () => view.destroy();
-	}, [initial, language]);
+	}, [language]);
 
 	return <div ref={parent} className="h-full min-h-64 overflow-auto" data-testid="problem-editor" />;
 }
