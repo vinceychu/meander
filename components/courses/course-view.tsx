@@ -13,6 +13,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
 	BookOpenIcon,
+	GraduationCapIcon,
+	ListChecksIcon,
 	CheckCircle2Icon,
 	ChevronDownIcon,
 	ChevronRightIcon,
@@ -84,12 +86,28 @@ export function CourseView({ courseId }: { courseId: string }) {
 
 	/** Ask the tutor about a unit (a session bound to the course). */
 	const ask = useCallback(
-		async (unit: CourseUnit, prompt: string) => {
-			const target = await starterRef.start({ title: prompt, courseId }, fetch);
+		async (unit: CourseUnit, prompt: string, kind?: "practice") => {
+			const target = await starterRef.start({ title: prompt, courseId, ...(kind ? { kind } : {}) }, fetch);
 			router.push(target);
 		},
 		[courseId, router, starterRef],
 	);
+
+	/** The pretest misses ride along: they are the lesson's first targets. */
+	const missesSuffix = (unit: CourseUnit) => {
+		const misses = unit.pretest?.length ? pretestSummary(unit, pretestRecord).misses : [];
+		return misses.length ? ` My pretest misses, target these first: ${misses.map((q) => q.question).join(" | ")}` : "";
+	};
+	const teachPrompt = (unit: CourseUnit) =>
+		`Teach me "${unit.title}" from ${course?.title ?? "this course"} interactively, following the unit's lecture and handout. ` +
+		"One idea at a time: explain it briefly with a worked example, then ask me ONE question and wait for my answer. " +
+		"Grade my answer, show what I missed, and ask a fresh question on the same idea until I get two right in a row, then move on. " +
+		"Point me to the exact lecture chapter when it helps. Never write the assignment code for me." +
+		missesSuffix(unit);
+	const quizPrompt = (unit: CourseUnit) =>
+		`Quiz me on "${unit.title}" from ${course?.title ?? "this course"}: generate questions one at a time (concepts, derivations, tensor shapes, short code reading), ` +
+		"wait for my answer, grade it, and keep generating new and harder variants. Come back to what I get wrong." +
+		missesSuffix(unit);
 
 	if (error) {
 		return (
@@ -186,15 +204,26 @@ export function CourseView({ courseId }: { courseId: string }) {
 											/>
 										)}
 
-										{/* The lesson — the tutor's condensed notes. */}
-										{unit.lesson.trim() ? (
-											<div className="lh-prose mb-4 max-w-none text-sm">
-												<MessageResponse>{unit.lesson}</MessageResponse>
-											</div>
-										) : (
-											<p className="mb-4 text-sm text-muted-foreground">
-												No lesson yet — the tutor writes it when it plans the course.
-											</p>
+										{/* Learn by doing (owner, 2026-12-20): the tutor teaches and
+										    quizzes; practice keeps generating questions. The written
+										    lesson is reference, folded away. */}
+										<div className="mb-4 flex flex-wrap items-center gap-2">
+											<Button size="sm" onClick={() => void ask(unit, teachPrompt(unit))}>
+												<GraduationCapIcon className="size-3.5" />
+												Learn with tutor
+											</Button>
+											<Button size="sm" variant="outline" onClick={() => void ask(unit, quizPrompt(unit), "practice")}>
+												<ListChecksIcon className="size-3.5" />
+												Quiz me
+											</Button>
+										</div>
+										{unit.lesson.trim() && (
+											<details className="mb-4 rounded-md border px-2.5 py-2">
+												<summary className="cursor-pointer font-ui text-xs text-muted-foreground">Unit guide and links</summary>
+												<div className="lh-prose mt-2 max-w-none text-sm">
+													<MessageResponse>{unit.lesson}</MessageResponse>
+												</div>
+											</details>
 										)}
 
 										{/* The video slices — only what is worth the minutes. */}
@@ -269,21 +298,6 @@ export function CourseView({ courseId }: { courseId: string }) {
 										)}
 
 										<div className="flex flex-wrap items-center gap-2">
-											<Button
-												size="sm"
-												variant="outline"
-												onClick={() => {
-													// The pretest misses ride along: they are the lesson's targets.
-													const misses = unit.pretest?.length ? pretestSummary(unit, pretestRecord).misses : [];
-													const suffix = misses.length
-														? ` My pretest misses to target first: ${misses.map((q) => q.question).join(" | ")}`
-														: "";
-													void ask(unit, `Teach me ${unit.title} from ${course.title}.${suffix}`);
-												}}
-											>
-												<BookOpenIcon className="size-3.5" />
-												Start lesson
-											</Button>
 											{unit.notesUrl && (
 												<a
 													href={unit.notesUrl}
