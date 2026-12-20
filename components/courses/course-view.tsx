@@ -46,6 +46,10 @@ import {
 	type PretestRecord,
 } from "@/src/core";
 
+// Unit guides are course content the owner wrote; their links (notes, lecture
+// notes, handouts) open directly instead of behind Streamdown's confirm step.
+const COURSE_LINKS = { enabled: false };
+
 interface CoursePayload {
 	course: Course;
 	progress: CourseProgress;
@@ -221,7 +225,7 @@ export function CourseView({ courseId }: { courseId: string }) {
 											<details className="mb-4 rounded-md border px-2.5 py-2">
 												<summary className="cursor-pointer font-ui text-xs text-muted-foreground">Unit guide and links</summary>
 												<div className="lh-prose mt-2 max-w-none text-sm">
-													<MessageResponse>{unit.lesson}</MessageResponse>
+													<MessageResponse linkSafety={COURSE_LINKS}>{unit.lesson}</MessageResponse>
 												</div>
 											</details>
 										)}
