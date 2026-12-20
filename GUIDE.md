@@ -266,6 +266,20 @@ Like spaced review, nothing is stored: it's all computed from your sessions and 
 
 ---
 
+## 8. Courses
+
+A course is a syllabus of units — a condensed lesson, the video slices worth watching, and the problems to do. Open one from the sidebar's **Courses** section.
+
+### Pretests
+
+A unit can carry a short **pretest**: a few questions you answer cold, before the lesson. The rule is commit-then-reveal — you write your answer, only then may you reveal the model answer, and then you grade yourself (right / partial / wrong). Your answer locks once revealed, and the questions you miss are handed to the tutor as the lesson's targets.
+
+Your answers live on disk in `courses/<id>/pretest.json`, beside the course's `progress.json`.
+
+**Code:** `src/core/courses.ts` (`CoursePretestQuestion`, `applyPretestUpdate`, `pretestSummary`), `src/store/courses.ts` (`readPretest`, `updatePretest`), `app/api/courses/[courseId]/pretest/route.ts`, `components/courses/course-pretest.tsx`, `tests/course-pretest.test.ts`.
+
+---
+
 ## 10. Staying current with LearnHarness
 
 Meander is built on LearnHarness (https://github.com/amosblomqvist/learnharness) and now merges its updates instead of drifting from it. `.upstream-sync` records the last upstream commit merged.

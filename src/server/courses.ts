@@ -53,7 +53,9 @@ import {
 	listCourseIds,
 	readCourse,
 	readCourseRequest,
+	readPretest,
 	readProgress,
+	updatePretest,
 	updateProgress,
 	writeCachedPage,
 	writeCourse,
@@ -670,7 +672,7 @@ export function vscodeLinks(folder: string): { local: string; remote: string } {
 export { runCourseTool, runCs50Tool };
 export { parseCheckOutput, type CheckVerdict };
 
-export { readProgress, writeProgress, updateProgress, courseDir };
+export { readProgress, writeProgress, updateProgress, readPretest, updatePretest, courseDir };
 // The chat bindings (which course each session is about) — the routes
 // bind a session to its course at creation.
 export { bindChat, chatBinding };
