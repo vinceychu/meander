@@ -162,6 +162,97 @@ export interface CourseUnit {
 	videos: CourseVideoSegment[];
 	estimateMinutes: number;
 	problems: CourseProblem[];
+	/** The unit's pretest — cold questions answered BEFORE the lesson
+	 *  (absent = the unit has no pretest). */
+	pretest?: CoursePretestQuestion[];
+}
+
+/** One pretest question: the learner commits an answer, then may reveal
+ *  the model answer and self-grade. `answer` is markdown. */
+export interface CoursePretestQuestion {
+	id: string;
+	question: string;
+	answer: string;
+}
+
+/** How the learner graded their own revealed answer. */
+export type PretestGrade = "right" | "partial" | "wrong";
+
+/** One pretest question's state: the committed answer, the reveal, the grade. */
+export interface PretestEntry {
+	answer: string;
+	answeredAt: string;
+	revealedAt?: string;
+	grade?: PretestGrade;
+	gradedAt?: string;
+}
+
+/** The pretest map of one course: `${unitId}/${questionId}` → entry. */
+export type PretestRecord = Record<string, PretestEntry>;
+
+/** The key a pretest row is filed under (mirrors progressKey). */
+export function pretestKey(unitId: string, questionId: string): string {
+	return `${unitId}/${questionId}`;
+}
+
+/**
+ * Merge one pretest update into an entry (pure — the store persists the
+ * result). The commit-then-reveal rule:
+ *
+ *   - the answer may be set or changed only BEFORE the reveal (it locks);
+ *   - the reveal needs a committed answer, and revealing twice keeps the
+ *     first `revealedAt`;
+ *   - a grade needs a reveal, and re-grading is allowed.
+ */
+export function applyPretestUpdate(
+	entry: PretestEntry | undefined,
+	update: { answer?: string; reveal?: boolean; grade?: PretestGrade },
+	now: string,
+): { ok: true; entry: PretestEntry } | { ok: false; error: string } {
+	const prev = entry;
+	const answer = typeof update.answer === "string" ? update.answer.trim() : (prev?.answer ?? "");
+	const answerGiven = typeof update.answer === "string";
+
+	if (answerGiven) {
+		if (prev?.revealedAt) return { ok: false, error: "answer is locked after reveal" };
+		if (!answer) return { ok: false, error: "answer is empty" };
+	}
+	if (update.reveal === true && !answer) return { ok: false, error: "answer first" };
+	if (update.grade !== undefined && !prev?.revealedAt && update.reveal !== true) {
+		return { ok: false, error: "reveal first" };
+	}
+
+	const next: PretestEntry = {
+		answer,
+		answeredAt: prev?.answeredAt ?? now,
+		...(prev?.revealedAt || update.reveal === true ? { revealedAt: prev?.revealedAt ?? now } : {}),
+		...(update.grade !== undefined ? { grade: update.grade, gradedAt: now } : prev?.grade !== undefined ? { grade: prev.grade, gradedAt: prev.gradedAt } : {}),
+	};
+	return { ok: true, entry: next };
+}
+
+/** Where a unit's pretest stands: the counts, and the misses (graded
+ *  "wrong" or "partial") in unit order — the lesson's targets. */
+export function pretestSummary(
+	unit: CourseUnit,
+	record: PretestRecord,
+): { total: number; answered: number; revealed: number; right: number; partial: number; wrong: number; misses: CoursePretestQuestion[] } {
+	const questions = unit.pretest ?? [];
+	const summary = { total: questions.length, answered: 0, revealed: 0, right: 0, partial: 0, wrong: 0, misses: [] as CoursePretestQuestion[] };
+	for (const question of questions) {
+		const entry = record[pretestKey(unit.id, question.id)];
+		if (entry?.answer.trim()) summary.answered += 1;
+		if (entry?.revealedAt) summary.revealed += 1;
+		if (entry?.grade === "right") summary.right += 1;
+		else if (entry?.grade === "partial") {
+			summary.partial += 1;
+			summary.misses.push(question);
+		} else if (entry?.grade === "wrong") {
+			summary.wrong += 1;
+			summary.misses.push(question);
+		}
+	}
+	return summary;
 }
 
 /** Per-course knobs the learner can change. */

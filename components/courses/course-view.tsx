@@ -26,6 +26,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { SidebarToggle } from "@/components/sidebar";
 import { MessageResponse } from "@/components/ai-elements/message";
+import { CoursePretest } from "@/components/courses/course-pretest";
 import { CourseProgressBar, Estimate, NextMarker, ProblemStatusBadge, VariantChip } from "@/components/courses/course-parts";
 import { StartCourseBlock } from "@/components/courses/courses-view";
 import { SessionStarter } from "@/components/start-session";
@@ -33,12 +34,14 @@ import { cn } from "@/lib/utils";
 import {
 	formatMinutes,
 	graderLabel,
+	pretestSummary,
 	problemMode,
 	progressKey,
 	segmentUrl,
 	type Course,
 	type CourseProgress,
 	type CourseUnit,
+	type PretestRecord,
 } from "@/src/core";
 
 interface CoursePayload {
@@ -52,15 +55,24 @@ interface CoursePayload {
 export function CourseView({ courseId }: { courseId: string }) {
 	const router = useRouter();
 	const [data, setData] = useState<CoursePayload | null>(null);
+	const [pretestRecord, setPretestRecord] = useState<PretestRecord>({});
 	const [error, setError] = useState<string | null>(null);
 	const [open, setOpen] = useState<string | null>(null);
 	const starterRef = useMemo(() => new SessionStarter(), []);
 
 	const load = useCallback(async () => {
 		try {
-			const res = await fetch(`/api/courses/${courseId}`, { cache: "no-store" });
+			const [res, pre] = await Promise.all([
+				fetch(`/api/courses/${courseId}`, { cache: "no-store" }),
+				// The pretest record is a bonus: a failure here must not
+				// keep the course itself from loading.
+				fetch(`/api/courses/${courseId}/pretest`, { cache: "no-store" })
+					.then((r) => (r.ok ? r.json() : { record: {} }))
+					.catch(() => ({ record: {} })),
+			]);
 			if (!res.ok) throw new Error("The course could not be loaded.");
 			setData((await res.json()) as CoursePayload);
+			setPretestRecord(((await pre) as { record?: PretestRecord }).record ?? {});
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "The course could not be loaded.");
 		}
@@ -164,6 +176,16 @@ export function CourseView({ courseId }: { courseId: string }) {
 
 								{expanded && (
 									<div className="border-t px-3 py-3">
+										{/* The pretest — cold answers before the lesson. */}
+										{unit.pretest && unit.pretest.length > 0 && (
+											<CoursePretest
+												courseId={course.id}
+												unit={unit}
+												record={pretestRecord}
+												onEntry={(key, entry) => setPretestRecord((prev) => ({ ...prev, [key]: entry }))}
+											/>
+										)}
+
 										{/* The lesson — the tutor's condensed notes. */}
 										{unit.lesson.trim() ? (
 											<div className="lh-prose mb-4 max-w-none text-sm">
@@ -250,7 +272,14 @@ export function CourseView({ courseId }: { courseId: string }) {
 											<Button
 												size="sm"
 												variant="outline"
-												onClick={() => void ask(unit, `Teach me ${unit.title} from ${course.title}.`)}
+												onClick={() => {
+													// The pretest misses ride along: they are the lesson's targets.
+													const misses = unit.pretest?.length ? pretestSummary(unit, pretestRecord).misses : [];
+													const suffix = misses.length
+														? ` My pretest misses to target first: ${misses.map((q) => q.question).join(" | ")}`
+														: "";
+													void ask(unit, `Teach me ${unit.title} from ${course.title}.${suffix}`);
+												}}
 											>
 												<BookOpenIcon className="size-3.5" />
 												Start lesson

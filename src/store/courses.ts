@@ -4,6 +4,7 @@
  *
  *   <courses>/<courseId>/course.json      the plan (core/courses.ts Course)
  *   <courses>/<courseId>/progress.json    the learner's per-problem progress
+ *   <courses>/<courseId>/pretest.json     the learner's pretest answers
  *   <courses>/<courseId>/pages/<hash>.html the fetched syllabus pages
  *   <courses>/<courseId>/pages.json        url → cached page index
  *
@@ -21,7 +22,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { PATHS } from "../../config.ts";
-import { applyProgress, type ChatBinding, type Course, type CourseProgress, type CourseProgressEntry, type ProblemStatus } from "../core/courses.ts";
+import { applyPretestUpdate, applyProgress, pretestKey, type ChatBinding, type Course, type CourseProgress, type CourseProgressEntry, type PretestEntry, type PretestGrade, type PretestRecord, type ProblemStatus } from "../core/courses.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
 /** One course's folder. */
@@ -35,6 +36,10 @@ function courseFile(courseId: string): string {
 
 function progressFile(courseId: string): string {
 	return path.join(courseDir(courseId), "progress.json");
+}
+
+function pretestFile(courseId: string): string {
+	return path.join(courseDir(courseId), "pretest.json");
 }
 
 function pagesIndexFile(courseId: string): string {
@@ -126,6 +131,42 @@ export function updateProgress(
 	writeProgress(courseId, progress);
 	const key = `${update.unitId}/${update.problemId}`;
 	return progress[key]!;
+}
+
+// ─── the pretest ─────────────────────────────────────────────────────────────
+
+/** The course's pretest record (empty when there is none or it is corrupt). */
+export function readPretest(courseId: string): PretestRecord {
+	try {
+		const raw = JSON.parse(fs.readFileSync(pretestFile(courseId), "utf-8")) as PretestRecord;
+		return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+	} catch {
+		return {};
+	}
+}
+
+/** Write the pretest record. */
+export function writePretest(courseId: string, record: PretestRecord): PretestRecord {
+	fs.mkdirSync(courseDir(courseId), { recursive: true });
+	writeFileAtomicSync(pretestFile(courseId), JSON.stringify(record, null, "\t"), { allowInPlaceFallback: true });
+	return record;
+}
+
+/** Merge one pretest update and persist it (the commit-then-reveal rules
+ *  live in core's applyPretestUpdate). */
+export function updatePretest(
+	courseId: string,
+	unitId: string,
+	questionId: string,
+	update: { answer?: string; reveal?: boolean; grade?: PretestGrade },
+	now = new Date().toISOString(),
+): { ok: true; entry: PretestEntry } | { ok: false; error: string } {
+	const record = readPretest(courseId);
+	const result = applyPretestUpdate(record[pretestKey(unitId, questionId)], update, now);
+	if (!result.ok) return result;
+	record[pretestKey(unitId, questionId)] = result.entry;
+	writePretest(courseId, record);
+	return result;
 }
 
 // ─── the page cache ──────────────────────────────────────────────────────────
