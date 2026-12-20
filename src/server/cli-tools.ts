@@ -52,8 +52,8 @@ export function ensureDefaultCliTools(
 		return copied;
 	}
 	for (const name of entries) {
-		const from = path.join(source, name);
-		const to = path.join(dir, name);
+		const from = path.join(/* turbopackIgnore: true */ source, name);
+		const to = path.join(/* turbopackIgnore: true */ dir, name);
 		try {
 			const stat = fs.statSync(from);
 			if (!stat.isFile()) continue;
@@ -83,7 +83,7 @@ export function loadCliTools(dir: string = PATHS.tools): CliToolsListing {
 	}
 	const seen = new Set<string>();
 	for (const f of files) {
-		const file = path.join(dir, f);
+		const file = path.join(/* turbopackIgnore: true */ dir, f);
 		let raw: unknown;
 		try {
 			raw = JSON.parse(fs.readFileSync(file, "utf-8"));

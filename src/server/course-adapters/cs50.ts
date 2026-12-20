@@ -381,7 +381,7 @@ export const cs50Adapter: CourseAdapter = {
 		const created: string[] = [];
 		fs.mkdirSync(folder, { recursive: true });
 		for (const file of problem.files) {
-			const target = path.join(folder, file.name);
+			const target = path.join(/* turbopackIgnore: true */ folder, file.name);
 			if (fs.existsSync(target)) continue;
 			// A starter file may name its own folder ("lab01/lab01.py"):
 			// the folder is made, and the file is written only when it is

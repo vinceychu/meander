@@ -67,8 +67,8 @@ export function copyMissingFiles(source: string, target: string, prefix = ""): s
 		return created;
 	}
 	for (const entry of entries) {
-		const from = path.join(source, entry.name);
-		const to = path.join(target, entry.name);
+		const from = path.join(/* turbopackIgnore: true */ source, entry.name);
+		const to = path.join(/* turbopackIgnore: true */ target, entry.name);
 		if (entry.isDirectory()) {
 			try {
 				fs.mkdirSync(to, { recursive: true });
@@ -124,11 +124,11 @@ export async function downloadDistribution(url: string, folder: string): Promise
 	}
 	// The work folder holds the archive AND its unpacked copy: nothing is
 	// ever unpacked into the learner's folder.
-	const work = fs.mkdtempSync(path.join(os.tmpdir(), "lh-starter-"));
+	const work = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ os.tmpdir(), "lh-starter-"));
 	try {
-		const archive = path.join(work, isZip ? "starter.zip" : "starter.tar.gz");
+		const archive = path.join(/* turbopackIgnore: true */ work, isZip ? "starter.zip" : "starter.tar.gz");
 		fs.writeFileSync(archive, buffer);
-		const unpacked = path.join(work, "unpacked");
+		const unpacked = path.join(/* turbopackIgnore: true */ work, "unpacked");
 		fs.mkdirSync(unpacked, { recursive: true });
 		// The unpack happens in the throwaway folder, where overwriting
 		// nothing matters.
@@ -165,16 +165,16 @@ export async function cloneRepository(url: string, folder: string): Promise<stri
 	if (!/^(https?:\/\/|git@)/i.test(url)) return [];
 	fs.mkdirSync(folder, { recursive: true });
 	// The folder IS the clone (it has a .git of its own): nothing to do.
-	if (fs.existsSync(path.join(folder, ".git"))) return [];
+	if (fs.existsSync(path.join(/* turbopackIgnore: true */ folder, ".git"))) return [];
 	const existing = fs.readdirSync(folder);
-	const target = existing.length > 0 ? path.join(folder, "starter") : folder;
+	const target = existing.length > 0 ? path.join(/* turbopackIgnore: true */ folder, "starter") : folder;
 	// The clone is already there (a previous prepare put it there): the
 	// learner's work lives in it — leave it alone.
 	if (fs.existsSync(target) && fs.readdirSync(target).length > 0) return [];
 	// The clone is made in a throwaway folder INSIDE the problem's folder
 	// (so the move never crosses a filesystem) and only a successful clone
 	// is moved into place.
-	const work = fs.mkdtempSync(path.join(folder, ".meander-clone-"));
+	const work = fs.mkdtempSync(path.join(/* turbopackIgnore: true */ folder, ".meander-clone-"));
 	try {
 		const result = await run("git", ["clone", "--depth", "1", url, work]);
 		if (!result.ok) return [];
@@ -184,7 +184,7 @@ export async function cloneRepository(url: string, folder: string): Promise<stri
 		// the learner's files).
 		fs.mkdirSync(target, { recursive: true });
 		for (const entry of entries) {
-			fs.renameSync(path.join(work, entry), path.join(target, entry));
+			fs.renameSync(path.join(/* turbopackIgnore: true */ work, entry), path.join(/* turbopackIgnore: true */ target, entry));
 		}
 		return entries.map((entry) => (existing.length > 0 ? `starter/${entry}` : entry));
 	} catch {
