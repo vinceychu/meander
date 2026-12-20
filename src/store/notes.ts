@@ -38,13 +38,13 @@ function readConfig(): VaultConfig {
 
 function expandHome(p: string): string {
 	if (p === "~") return os.homedir();
-	if (p.startsWith("~/")) return path.join(os.homedir(), p.slice(2));
+	if (p.startsWith("~/")) return path.join(/* turbopackIgnore: true */ os.homedir(), p.slice(2));
 	return p;
 }
 
 export function vaultRoot(): string {
 	const configured = readConfig().path;
-	const root = configured ? path.resolve(expandHome(configured)) : PATHS.notes;
+	const root = configured ? path.resolve(/* turbopackIgnore: true */ expandHome(configured)) : PATHS.notes;
 	fs.mkdirSync(root, { recursive: true });
 	return root;
 }
@@ -60,7 +60,7 @@ export function setVaultRoot(folder: string | null): string {
 		fs.rmSync(PATHS.notesVaultConfig, { force: true });
 		return vaultRoot();
 	}
-	const abs = path.resolve(expandHome(folder.trim()));
+	const abs = path.resolve(/* turbopackIgnore: true */ expandHome(folder.trim()));
 	if (!path.isAbsolute(abs)) throw new NotesPathError("Use an absolute folder path.");
 	const st = fs.statSync(abs, { throwIfNoEntry: false });
 	if (st && !st.isDirectory()) throw new NotesPathError("That path is a file, not a folder.");
@@ -75,7 +75,7 @@ export function resolveInVault(rel: string): string {
 	const clean = cleanNotePath(rel);
 	if (!clean) throw new NotesPathError("Invalid note path.");
 	const root = vaultRoot();
-	const abs = path.resolve(root, clean);
+	const abs = path.resolve(/* turbopackIgnore: true */ root, clean);
 	const realRoot = fs.realpathSync(root);
 	// Resolve the deepest existing ancestor (the target may not exist yet).
 	let probe = abs;
@@ -102,7 +102,7 @@ export function listVault(): { files: VaultFile[]; folders: string[] } {
 		}
 		for (const e of entries) {
 			if (e.name.startsWith(".") || e.name.includes(".tmp-") || SKIP_DIRS.has(e.name)) continue;
-			const abs = path.join(dir, e.name);
+			const abs = path.join(/* turbopackIgnore: true */ dir, e.name);
 			const r = rel ? `${rel}/${e.name}` : e.name;
 			if (e.isDirectory()) {
 				folders.push(r);
@@ -188,13 +188,13 @@ export function moveEntry(from: string, to: string): void {
 export function trashEntry(rel: string): void {
 	const abs = resolveInVault(rel);
 	if (!fs.existsSync(abs)) return;
-	const trash = path.join(vaultRoot(), ".trash");
+	const trash = path.join(/* turbopackIgnore: true */ vaultRoot(), ".trash");
 	fs.mkdirSync(trash, { recursive: true });
 	const base = path.basename(abs);
-	let dest = path.join(trash, base);
+	let dest = path.join(/* turbopackIgnore: true */ trash, base);
 	for (let i = 1; fs.existsSync(dest); i++) {
 		const ext = path.extname(base);
-		dest = path.join(trash, `${base.slice(0, base.length - ext.length)} ${i}${ext}`);
+		dest = path.join(/* turbopackIgnore: true */ trash, `${base.slice(0, base.length - ext.length)} ${i}${ext}`);
 	}
 	fs.renameSync(abs, dest);
 }

@@ -293,7 +293,7 @@ export function createGenericAdapter(opts: GenericAdapterOptions = {}): CourseAd
 			const created: string[] = [];
 			fs.mkdirSync(folder, { recursive: true });
 			for (const file of problem.files) {
-				const target = path.join(folder, file.name);
+				const target = path.join(/* turbopackIgnore: true */ folder, file.name);
 				if (fs.existsSync(target)) continue;
 				// A course that hands its lab out in a subfolder ("lab01/")
 				// names the file with its folder: the folder is made, and the
@@ -409,7 +409,7 @@ function listFiles(folder: string, depth = 0): string[] {
 		if (entry.isDirectory()) {
 			out.push(`${entry.name}/`);
 			if (depth < 4) {
-				for (const child of listFiles(path.join(folder, entry.name), depth + 1)) {
+				for (const child of listFiles(path.join(/* turbopackIgnore: true */ folder, entry.name), depth + 1)) {
 					out.push(`${entry.name}/${child}`);
 				}
 			}

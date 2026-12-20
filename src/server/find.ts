@@ -65,7 +65,7 @@ function transcriptText(messages: readonly unknown[]): string {
 export function findRoots(): string[] {
 	const env = process.env.LH_FIND_ROOTS;
 	const home = os.homedir();
-	const roots = env ? env.split(path.delimiter).filter(Boolean) : ["Desktop", "Documents", "Downloads"].map((d) => path.join(home, d));
+	const roots = env ? env.split(path.delimiter).filter(Boolean) : ["Desktop", "Documents", "Downloads"].map((d) => path.join(/* turbopackIgnore: true */ home, d));
 	return roots.filter((r) => {
 		try {
 			return fs.statSync(r).isDirectory();
@@ -92,7 +92,7 @@ function buildFileIndex(roots: readonly string[]): string[] {
 		}
 		for (const e of entries) {
 			if (e.name.startsWith(".")) continue;
-			const full = path.join(dir, e.name);
+			const full = path.join(/* turbopackIgnore: true */ dir, e.name);
 			if (e.isDirectory()) {
 				if (!SKIP_DIRS.has(e.name)) {
 					files.push(full + path.sep);

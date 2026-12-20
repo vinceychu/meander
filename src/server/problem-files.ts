@@ -86,7 +86,7 @@ export function readProblemFiles(folder: string): Array<{ name: string; content:
 			// Hidden files and folders are the course's own tooling, not the
 			// learner's code.
 			if (entry.name.startsWith(".")) continue;
-			const full = path.join(dir, entry.name);
+			const full = path.join(/* turbopackIgnore: true */ dir, entry.name);
 			if (entry.isDirectory()) {
 				if (SKIPPED_FOLDERS.has(entry.name)) continue;
 				walk(full, `${prefix}${entry.name}/`, depth + 1);
@@ -140,8 +140,8 @@ export function safeProblemPath(folder: string, name: string): string {
 		if (segment === "..") throw new Error("Invalid file name.");
 		if (segment.startsWith(".")) throw new Error("Invalid file name.");
 	}
-	const root = path.resolve(folder);
-	const target = path.resolve(root, segments.join(path.sep));
+	const root = path.resolve(/* turbopackIgnore: true */ folder);
+	const target = path.resolve(/* turbopackIgnore: true */ root, segments.join(path.sep));
 	if (target !== root && !target.startsWith(root + path.sep)) throw new Error("Invalid file name.");
 	return target;
 }
@@ -153,7 +153,7 @@ export function safeProblemPath(folder: string, name: string): string {
  *  is refused, and the file is opened without following one. */
 export function saveProblemFile(folder: string, name: string, content: string): void {
 	const target = safeProblemPath(folder, name);
-	const root = path.resolve(folder);
+	const root = path.resolve(/* turbopackIgnore: true */ folder);
 	refuseLinks(root, target);
 	fs.mkdirSync(path.dirname(target), { recursive: true });
 	// Checked again: the folders made just now are the app's own, but the
@@ -199,7 +199,7 @@ function refuseLinks(root: string, target: string): void {
 	let current = root;
 	for (const segment of relative.split(path.sep)) {
 		if (!segment) continue;
-		current = path.join(current, segment);
+		current = path.join(/* turbopackIgnore: true */ current, segment);
 		let stat: fs.Stats;
 		try {
 			stat = fs.lstatSync(current);

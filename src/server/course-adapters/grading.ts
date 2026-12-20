@@ -135,7 +135,7 @@ function learnerFiles(folder: string, budget = 24_000): string {
 		if (name.startsWith(".") || name === "README.md") continue;
 		let content: string;
 		try {
-			content = fs.readFileSync(path.join(folder, name), "utf-8");
+			content = fs.readFileSync(path.join(/* turbopackIgnore: true */ folder, name), "utf-8");
 		} catch {
 			continue;
 		}

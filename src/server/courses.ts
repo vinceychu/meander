@@ -279,7 +279,7 @@ async function unitPage(courseId: string, unit: CourseUnit) {
 /** One problem's folder inside the workspace (the spec's default layout:
  *  the workspace root is ~/cs50, so a problem lives in ~/cs50/<problem>). */
 export function problemFolder(courseId: string, problemId: string): string {
-	return path.join(workspaceRoot(), problemId);
+	return path.join(/* turbopackIgnore: true */ workspaceRoot(), problemId);
 }
 
 /** One catalogue entry: the problem as the learner tool needs it. */
@@ -318,7 +318,7 @@ export function writeCatalogue(course: Course): string {
 		courseTitle: entry.title,
 		problems: entry.units.flatMap((unit) => unit.problems.map(catalogueProblem)),
 	}));
-	const file = path.join(root, "catalogue.json");
+	const file = path.join(/* turbopackIgnore: true */ root, "catalogue.json");
 	fs.writeFileSync(
 		file,
 		JSON.stringify(
@@ -512,7 +512,7 @@ function findWithExtension(folder: string, extensions: string[], depth: number, 
 		for (const entry of entries) {
 			if (!entry.isFile() || !entry.name.endsWith(extension)) continue;
 			if (isTestFile(entry.name) !== tests) continue;
-			return path.join(folder, entry.name);
+			return path.join(/* turbopackIgnore: true */ folder, entry.name);
 		}
 	}
 	if (depth >= 3) return null;
@@ -520,7 +520,7 @@ function findWithExtension(folder: string, extensions: string[], depth: number, 
 		if (!entry.isDirectory()) continue;
 		if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "__pycache__") continue;
 		if (TEST_FOLDERS.has(entry.name)) continue;
-		const found = findWithExtension(path.join(folder, entry.name), extensions, depth + 1, tests);
+		const found = findWithExtension(path.join(/* turbopackIgnore: true */ folder, entry.name), extensions, depth + 1, tests);
 		if (found) return found;
 	}
 	return null;
@@ -545,7 +545,7 @@ export async function runProblem(course: Course, problem: CourseProblem): Promis
 	if (language === "c" || language === "cpp") {
 		const { file: source, dir } = fileWith(folder, language === "c" ? [".c"] : [".cpp", ".cc", ".cxx"], language === "c" ? "main.c" : "main.cpp", starterNames);
 		const target = source.replace(/\.(c|cpp|cc|cxx)$/, "");
-		const hasMakefile = fs.existsSync(path.join(dir, "Makefile"));
+		const hasMakefile = fs.existsSync(path.join(/* turbopackIgnore: true */ dir, "Makefile"));
 		const build = hasMakefile
 			? await runSandboxed("make", [], { cwd: dir, writable: [folder] })
 			: await runSandboxed(language === "c" ? "gcc" : "g++", [language === "c" ? "-std=c11" : "-std=c++17", "-O2", "-o", target, source], {
@@ -614,7 +614,7 @@ export async function runProblem(course: Course, problem: CourseProblem): Promis
 	}
 	if (language === "sql") {
 		const { file, dir } = fileWith(folder, [".sql"], "main.sql", starterNames);
-		const sql = fs.readFileSync(path.join(dir, file), "utf-8");
+		const sql = fs.readFileSync(path.join(/* turbopackIgnore: true */ dir, file), "utf-8");
 		const result = await runSandboxed("sqlite3", [":memory:"], { cwd: dir, writable: [folder], timeoutMs: 20_000, input: sql });
 		if (!result.ok && /failed to start|ENOENT/i.test(result.output)) {
 			return {

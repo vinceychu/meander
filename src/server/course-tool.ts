@@ -25,7 +25,7 @@ export function courseToolScript(): string | null {
 	// part of the app, not something the learner has to install by hand.
 	ensureDefaultCliTools();
 	for (const name of ["course-tool.py", "cs50-tool.py"]) {
-		const file = path.join(PATHS.tools, name);
+		const file = path.join(/* turbopackIgnore: true */ PATHS.tools, name);
 		try {
 			if (fs.existsSync(file)) return file;
 		} catch {

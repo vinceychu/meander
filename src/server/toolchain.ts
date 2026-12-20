@@ -24,14 +24,14 @@ import { effectiveSettings } from "./stores.ts";
 export function workspaceRoot(): string {
 	const configured = effectiveSettings().courses.workspaceRoot;
 	const raw = configured?.trim() || "~/cs50";
-	const expanded = raw === "~" ? os.homedir() : raw.startsWith("~/") ? path.join(os.homedir(), raw.slice(2)) : raw;
-	return path.resolve(expanded);
+	const expanded = raw === "~" ? os.homedir() : raw.startsWith("~/") ? path.join(/* turbopackIgnore: true */ os.homedir(), raw.slice(2)) : raw;
+	return path.resolve(/* turbopackIgnore: true */ expanded);
 }
 
 /** The toolchain environment (the env file the setup script writes). */
 export function toolchainEnv(): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = { ...process.env };
-	const file = path.join(os.homedir(), ".config", "meander", "cs50", "env");
+	const file = path.join(/* turbopackIgnore: true */ os.homedir(), ".config", "meander", "cs50", "env");
 	try {
 		for (const line of fs.readFileSync(file, "utf-8").split("\n")) {
 			const trimmed = line.trim().replace(/^export\s+/, "");
@@ -55,8 +55,8 @@ export function toolchainEnv(): NodeJS.ProcessEnv {
 	} catch {
 		/* no env file — the plain environment is used */
 	}
-	const shim = path.join(os.homedir(), ".local", "share", "meander", "cs50", "bin");
-	env.PATH = `${shim}:${path.join(os.homedir(), ".local", "bin")}:${env.PATH ?? ""}`;
+	const shim = path.join(/* turbopackIgnore: true */ os.homedir(), ".local", "share", "meander", "cs50", "bin");
+	env.PATH = `${shim}:${path.join(/* turbopackIgnore: true */ os.homedir(), ".local", "bin")}:${env.PATH ?? ""}`;
 	return env;
 }
 
@@ -89,7 +89,7 @@ export function readEnvFile(folder: string): Record<string, string> {
 	const out: Record<string, string> = {};
 	let text: string;
 	try {
-		text = fs.readFileSync(path.join(folder, ".env"), "utf-8");
+		text = fs.readFileSync(path.join(/* turbopackIgnore: true */ folder, ".env"), "utf-8");
 	} catch {
 		return out;
 	}

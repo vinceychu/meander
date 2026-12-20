@@ -30,8 +30,8 @@ export interface FolderNotes {
 }
 
 function resolveFolder(p: string): string {
-	const expanded = p === "~" ? os.homedir() : p.startsWith("~/") ? path.join(os.homedir(), p.slice(2)) : p;
-	return path.resolve(expanded);
+	const expanded = p === "~" ? os.homedir() : p.startsWith("~/") ? path.join(/* turbopackIgnore: true */ os.homedir(), p.slice(2)) : p;
+	return path.resolve(/* turbopackIgnore: true */ expanded);
 }
 
 export function folderNotes(folderPath: string): FolderNotes {
@@ -49,7 +49,7 @@ export function folderNotes(folderPath: string): FolderNotes {
 		}
 		for (const e of entries) {
 			if (e.name.startsWith(".")) continue;
-			const full = path.join(dir, e.name);
+			const full = path.join(/* turbopackIgnore: true */ dir, e.name);
 			if (e.isDirectory()) {
 				if (!SKIP_DIRS.has(e.name)) walk(full, depth + 1);
 			} else if (e.isFile() && NOTE_EXTENSIONS.has(path.extname(e.name).toLowerCase())) {

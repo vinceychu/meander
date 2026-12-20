@@ -22,8 +22,8 @@ const cliInput = (description: string) =>
 /** Resolve "~", "./x" (against the tools dir) and plain names (PATH). */
 function resolveAgainst(p: string, toolsDir: string): string {
 	if (p === "~") return os.homedir();
-	if (p.startsWith("~/")) return path.join(os.homedir(), p.slice(2));
-	if (p.startsWith("./") || p.startsWith("../")) return path.resolve(toolsDir, p);
+	if (p.startsWith("~/")) return path.join(/* turbopackIgnore: true */ os.homedir(), p.slice(2));
+	if (p.startsWith("./") || p.startsWith("../")) return path.resolve(/* turbopackIgnore: true */ toolsDir, p);
 	return p;
 }
 
@@ -39,10 +39,10 @@ const SANDBOX_HINT =
 
 export function runCliTool(tool: CliToolManifest, toolsDir: string, input: string, platform: string = process.platform): Promise<string> {
 	const command = resolveAgainst(tool.command, toolsDir);
-	const cwd = tool.cwd ? (path.isAbsolute(tool.cwd) || tool.cwd.startsWith("~") ? resolveAgainst(tool.cwd, toolsDir) : path.resolve(toolsDir, tool.cwd)) : toolsDir;
+	const cwd = tool.cwd ? (path.isAbsolute(tool.cwd) || tool.cwd.startsWith("~") ? resolveAgainst(tool.cwd, toolsDir) : path.resolve(/* turbopackIgnore: true */ toolsDir, tool.cwd)) : toolsDir;
 	let launch = { command, args: cliToolArgv(tool, input) };
 	if (tool.sandbox) {
-		const plan = sandboxedCommand(platform, launch.command, launch.args, { writable: [path.resolve(toolsDir)], cwd });
+		const plan = sandboxedCommand(platform, launch.command, launch.args, { writable: [path.resolve(/* turbopackIgnore: true */ toolsDir)], cwd });
 		if ("unavailable" in plan) {
 			return Promise.resolve(
 				`not run: "${tool.name}" is sandboxed, but ${plan.unavailable}. ` +

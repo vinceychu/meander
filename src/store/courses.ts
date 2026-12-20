@@ -27,27 +27,27 @@ import { writeFileAtomicSync } from "./atomic-write.ts";
 
 /** One course's folder. */
 export function courseDir(courseId: string): string {
-	return path.join(PATHS.courses, courseId);
+	return path.join(/* turbopackIgnore: true */ PATHS.courses, courseId);
 }
 
 function courseFile(courseId: string): string {
-	return path.join(courseDir(courseId), "course.json");
+	return path.join(/* turbopackIgnore: true */ courseDir(courseId), "course.json");
 }
 
 function progressFile(courseId: string): string {
-	return path.join(courseDir(courseId), "progress.json");
+	return path.join(/* turbopackIgnore: true */ courseDir(courseId), "progress.json");
 }
 
 function pretestFile(courseId: string): string {
-	return path.join(courseDir(courseId), "pretest.json");
+	return path.join(/* turbopackIgnore: true */ courseDir(courseId), "pretest.json");
 }
 
 function pagesIndexFile(courseId: string): string {
-	return path.join(courseDir(courseId), "pages.json");
+	return path.join(/* turbopackIgnore: true */ courseDir(courseId), "pages.json");
 }
 
 function pagesDir(courseId: string): string {
-	return path.join(courseDir(courseId), "pages");
+	return path.join(/* turbopackIgnore: true */ courseDir(courseId), "pages");
 }
 
 /** The course ids on disk (the folder names). */
@@ -194,7 +194,7 @@ export function readCachedPage(courseId: string, url: string): string | null {
 	const entry = index[url];
 	if (!entry) return null;
 	try {
-		return fs.readFileSync(path.join(pagesDir(courseId), entry.file), "utf-8");
+		return fs.readFileSync(path.join(/* turbopackIgnore: true */ pagesDir(courseId), entry.file), "utf-8");
 	} catch {
 		return null;
 	}
@@ -205,7 +205,7 @@ export function writeCachedPage(courseId: string, url: string, html: string): vo
 	const dir = pagesDir(courseId);
 	fs.mkdirSync(dir, { recursive: true });
 	const file = pageFileName(url);
-	fs.writeFileSync(path.join(dir, file), html, "utf-8");
+	fs.writeFileSync(path.join(/* turbopackIgnore: true */ dir, file), html, "utf-8");
 	const index = readPageIndex(courseId);
 	index[url] = { file, at: new Date().toISOString() };
 	writeFileAtomicSync(pagesIndexFile(courseId), JSON.stringify(index, null, "\t"), { allowInPlaceFallback: true });
@@ -218,7 +218,7 @@ export function cachedPageIndex(courseId: string): PageIndex {
 
 // ─── the course requests ─────────────────────────────────────────────────────
 
-const REQUESTS_FILE = path.join(PATHS.courses, "requests.json");
+const REQUESTS_FILE = path.join(/* turbopackIgnore: true */ PATHS.courses, "requests.json");
 
 /** One course's request: where it came from, so it can be rebuilt. */
 export interface CourseRequestRecord {
@@ -257,7 +257,7 @@ export function writeCourseRequest(courseId: string, record: CourseRequestRecord
 
 // ─── the chat bindings ──────────────────────────────────────────────────────
 
-const BINDINGS_FILE = path.join(PATHS.courses, "bindings.json");
+const BINDINGS_FILE = path.join(/* turbopackIgnore: true */ PATHS.courses, "bindings.json");
 
 /** Which course each chat is working on (chatId → binding). */
 export function readChatBindings(): Record<string, ChatBinding> {
