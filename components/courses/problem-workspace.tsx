@@ -38,6 +38,7 @@ import {
 	TerminalIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MessageResponse } from "@/components/ai-elements/message";
 import { SidebarToggle } from "@/components/sidebar";
 import { SessionStarter } from "@/components/start-session";
 import { cn } from "@/lib/utils";
@@ -77,6 +78,15 @@ const highlight = HighlightStyle.define([
 	{ tag: t.invalid, color: "var(--destructive)" },
 ]);
 
+/** The problem's lesson file: a README.md (any case, possibly in a subfolder). */
+function isLessonName(name: string): boolean {
+	return name.split("/").pop()?.toLowerCase() === "readme.md";
+}
+
+function lessonFile(files: ProblemFile[]): ProblemFile | null {
+	return files.find((f) => isLessonName(f.name)) ?? null;
+}
+
 /** The language support per file (C / C++ / Python / SQL / HTML / JS / Go / Rust). */
 function languageExtension(language: string): Extension {
 	if (language === "c" || language === "cpp") return StreamLanguage.define(cLegacy);
@@ -102,6 +112,7 @@ export function ProblemWorkspace({ courseId, problemId }: { courseId: string; pr
 	const [running, setRunning] = useState(false);
 	const [checking, setChecking] = useState(false);
 	const [saving, setSaving] = useState(false);
+	const [lessonEditing, setLessonEditing] = useState(false);
 	const starterRef = useMemo(() => new SessionStarter(), []);
 
 	const load = useCallback(async () => {
@@ -112,7 +123,7 @@ export function ProblemWorkspace({ courseId, problemId }: { courseId: string; pr
 			setData(payload);
 			setDocs(Object.fromEntries(payload.files.map((f) => [f.name, f.content])));
 			setDirty({});
-			setActive((current) => current ?? payload.files[0]?.name ?? null);
+			setActive((current) => current ?? lessonFile(payload.files)?.name ?? payload.files[0]?.name ?? null);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "The problem could not be loaded.");
 		}
@@ -121,6 +132,11 @@ export function ProblemWorkspace({ courseId, problemId }: { courseId: string; pr
 	useEffect(() => {
 		void load();
 	}, [load]);
+
+	// Switching files always lands on the rendered lesson, not a stale edit.
+	useEffect(() => {
+		setLessonEditing(false);
+	}, [active]);
 
 	const save = useCallback(
 		async (name: string) => {
@@ -200,6 +216,10 @@ export function ProblemWorkspace({ courseId, problemId }: { courseId: string; pr
 	}
 
 	const file = data.files.find((f) => f.name === active) ?? data.files[0] ?? null;
+	const lesson = lessonFile(data.files);
+	const tabs = lesson ? [lesson, ...data.files.filter((f) => f !== lesson)] : data.files;
+	const isLesson = lesson !== null && file === lesson;
+	const showLesson = isLesson && !lessonEditing;
 
 	return (
 		<div className="flex h-dvh flex-col overflow-hidden">
@@ -250,21 +270,24 @@ export function ProblemWorkspace({ courseId, problemId }: { courseId: string; pr
 				{/* The files + the editor. */}
 				<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 					<div className="flex items-center gap-1 overflow-x-auto border-b px-2 py-1">
-						{data.files.map((f) => (
+						{tabs.map((f) => (
 							<button
 								key={f.name}
 								type="button"
-								onClick={() => setActive(f.name)}
+								onClick={() => {
+									setLessonEditing(false);
+									setActive(f.name);
+								}}
 								className={cn(
 									"shrink-0 rounded-sm px-2 py-1 font-ui text-xs transition-colors",
 									f.name === active ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground",
 								)}
 							>
-								{f.name}
+								{f === lesson ? "Lesson" : f.name}
 								{dirty[f.name] ? " •" : ""}
 							</button>
 						))}
-						{file && (
+						{file && !showLesson && (
 							<Button size="xs" variant="ghost" className="ml-auto" onClick={() => void save(file.name)} disabled={saving || !dirty[file.name]}>
 								<SaveIcon className="size-3" />
 								Save
@@ -273,15 +296,39 @@ export function ProblemWorkspace({ courseId, problemId }: { courseId: string; pr
 					</div>
 					<div className="min-h-0 flex-1">
 						{file ? (
-							<CodeEditor
-								key={file.name}
-								initial={docs[file.name] ?? file.content}
-								language={file.language}
-								onChange={(text) => {
-									setDocs((d) => ({ ...d, [file.name]: text }));
-									setDirty((d) => ({ ...d, [file.name]: true }));
-								}}
-							/>
+							showLesson ? (
+								<div className="flex h-full min-h-0 flex-col">
+									<div className="flex items-center justify-end border-b px-2 py-1">
+										<Button size="xs" variant="ghost" onClick={() => setLessonEditing(true)}>
+											Edit source
+										</Button>
+									</div>
+									<div className="lh-prose max-w-none min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">
+										<MessageResponse mode="static">{docs[file.name] ?? file.content}</MessageResponse>
+									</div>
+								</div>
+							) : (
+								<div className="flex h-full min-h-0 flex-col">
+									{isLesson && (
+										<div className="flex items-center justify-end border-b px-2 py-1">
+											<Button size="xs" variant="ghost" onClick={() => setLessonEditing(false)}>
+												View
+											</Button>
+										</div>
+									)}
+									<div className="min-h-0 flex-1">
+										<CodeEditor
+											key={file.name}
+											initial={docs[file.name] ?? file.content}
+											language={file.language}
+											onChange={(text) => {
+												setDocs((d) => ({ ...d, [file.name]: text }));
+												setDirty((d) => ({ ...d, [file.name]: true }));
+											}}
+										/>
+									</div>
+								</div>
+							)
 						) : (
 							<p className="px-3 py-4 text-sm text-muted-foreground">This problem has no files to edit.</p>
 						)}
