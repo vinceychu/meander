@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DumbbellIcon, FileIcon, FolderIcon, FolderInputIcon, MessageSquareIcon, NetworkIcon, SearchIcon } from "lucide-react";
+import { sessionKindOf } from "@/components/session-kind-catalog";
+import { useKindCatalog } from "@/components/session-kind-icon";
+import type { ChatKind } from "@/src/core";
 import { useBackdropDismiss } from "@/components/backdrop-dismiss";
 
 /**
@@ -24,7 +27,7 @@ import { useBackdropDismiss } from "@/components/backdrop-dismiss";
  */
 
 interface FindResults {
-	sessions: Array<{ id: string; title: string; kind: string; updatedAt: string; snippet: string }>;
+	sessions: Array<{ id: string; title: string; kind: ChatKind; updatedAt: string; snippet: string }>;
 	propositions: Array<{ id: string; name: string; statement: string }>;
 	files: Array<{ path: string; name: string; dir: string }>;
 	roots: string[];
@@ -84,6 +87,7 @@ async function createSession(body: Record<string, unknown>): Promise<string> {
 
 export function FindEverything() {
 	const router = useRouter();
+	const catalog = useKindCatalog();
 	const [open, setOpen] = useState(false);
 	const [query, setQuery] = useState("");
 	const [results, setResults] = useState<FindResults | null>(null);
@@ -225,7 +229,7 @@ export function FindEverything() {
 					>
 						<span className="mt-0.5 shrink-0 text-muted-foreground">
 							{r.kind === "session" ? (
-								r.data.kind === "practice" ? <DumbbellIcon className="size-4" /> : <MessageSquareIcon className="size-4" />
+								r.data.kind === "practice" || sessionKindOf(catalog, r.data.kind)?.shape === "practice" ? <DumbbellIcon className="size-4" /> : <MessageSquareIcon className="size-4" />
 							) : r.kind === "proposition" ? (
 								<NetworkIcon className="size-4" />
 							) : isFolder(r.data.name) ? (

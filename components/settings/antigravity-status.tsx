@@ -100,7 +100,7 @@ export function AntigravityInstallationStatus() {
 
 	return <div className="space-y-2" data-testid="antigravity-installation">
 		<div className="flex items-center gap-3">
-			<span className="font-prose text-(length:--lh-prose-size) text-foreground">Antigravity (ACP)</span>
+			<span className="text-sm font-medium text-foreground">Antigravity (ACP)</span>
 			<Toggle label="Antigravity (ACP)" checked={enabled} disabled={!loaded || saving} onChange={(next) => void save(next)} />
 		</div>
 		{error && <p role="alert" className="text-xs text-error">{error}</p>}

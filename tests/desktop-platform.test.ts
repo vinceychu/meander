@@ -89,6 +89,37 @@ describe("desktop development startup", () => {
 	});
 });
 
+describe("desktop hardware acceleration opt-out", () => {
+	function startupCalls(env: Record<string, string>) {
+		const calls: string[] = [];
+		const app = {
+			setName() {}, getPath: () => "/fixture/user-data", setPath() {}, on() {}, requestSingleInstanceLock: () => true,
+			disableHardwareAcceleration() { calls.push("disableHardwareAcceleration"); },
+			whenReady() {
+				calls.push("whenReady");
+				// Stop the normal boot at this barrier, before starting its server.
+				return new Promise<void>(() => {});
+			},
+		};
+		runInNewContext(mainSource, {
+			require: (id: string) => id === "electron" ? { app } : mainRequire(id),
+			process: { platform: "linux", argv: [], env, on() {} },
+			__dirname: dirname(mainFile),
+		}, { filename: mainFile });
+		return calls;
+	}
+
+	it("LH_DISABLE_GPU=1 requests hardware acceleration off before waiting for app readiness", () => {
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "1" }), ["disableHardwareAcceleration", "whenReady"]);
+	});
+
+	it("does not request hardware acceleration off when the variable is unset or not exactly 1", () => {
+		assert.deepEqual(startupCalls({}), ["whenReady"]);
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "0" }), ["whenReady"]);
+		assert.deepEqual(startupCalls({ LH_DISABLE_GPU: "true" }), ["whenReady"]);
+	});
+});
+
 describe("desktop appearance boot and IPC", () => {
 	it("constructs light native chrome before renderer reporting and accepts appearance only from its exact main-frame origin", async () => {
 		const origin = "http://127.0.0.1:9000";
@@ -288,16 +319,15 @@ describe("desktop packaging policy", () => {
 		await validateConfiguration(config, { isEnabled: false });
 	});
 
-	it("ships Mac arm64, Windows NSIS x64, and both Linux x64 channels", () => {
+	// we do not compare arch: a config arch would override each job's --x64/--arm64 flag.
+	it("ships Mac arm64, Windows NSIS x64, and both Linux channels for the job's arch", () => {
 		assert.deepEqual(config.mac.target, [
 			{ target: "dmg", arch: ["arm64"] }, { target: "zip", arch: ["arm64"] },
 		]);
 		assert.deepEqual(config.win.target, [{ target: "nsis", arch: ["x64"] }]);
 		assert.equal(config.win.signExecutable, false);
 		assert.equal(config.win.verifyUpdateCodeSignature, false);
-		assert.deepEqual(config.linux.target, [
-			{ target: "AppImage", arch: ["x64"] }, { target: "deb", arch: ["x64"] },
-		]);
+		assert.deepEqual(config.linux.target, [{ target: "AppImage" }, { target: "deb" }]);
 		assert.equal(config.linux.syncDesktopName, true);
 		assert.equal(config.publish[0].releaseType, "draft");
 	});

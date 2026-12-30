@@ -5,7 +5,7 @@
 
 /** localStorage key for this device's mode: "dark" | "light" | "system"
  *  (absent = follow the record's theme). */
-export const THEME_KEY = "lh:theme";
+export const THEME_KEY = "lh:theme" as const;
 
 /** The pre-paint script: `serverMode` is the variant the layout rendered,
  *  `altVars` the counterpart's color variables (applied on a mismatch). */

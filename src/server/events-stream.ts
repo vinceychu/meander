@@ -25,6 +25,7 @@
  * ui-stream subscribe() pattern.
  */
 import { subscribe, type ServerEvent } from "../core/events.ts";
+import { trackOpenWindow } from "./in-use.ts";
 
 /** One window's subscription as an SSE Response. */
 export function eventsResponse(): Response {
@@ -35,11 +36,13 @@ export function eventsResponse(): Response {
 			let closed = false;
 			let heartbeat: ReturnType<typeof setInterval> | undefined;
 			let unsubscribe: (() => void) | undefined;
+			const windowClosed = trackOpenWindow();
 
 			const stop = () => {
 				if (closed) return;
 				closed = true;
 				unsubscribe?.();
+				windowClosed();
 				if (heartbeat) clearInterval(heartbeat);
 			};
 			// Enqueue is the ONLY place the socket can reject us (the reader

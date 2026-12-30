@@ -24,7 +24,7 @@ TIP=$(git rev-parse "upstream/$BRANCH")
 PENDING=$(git rev-list --count "$BASE..$TIP")
 if [ "${1:-}" = "--check" ]; then
 	echo "$PENDING upstream commit(s) not yet in Meander ($BASE..$TIP)"
-	git log --no-merges --format='  %h %ad %s' --date=short "$BASE..$TIP" | head -50
+	git log --no-merges --format='  %h %ad %s' --date=short -n 50 "$BASE..$TIP"
 	exit 0
 fi
 [ "$PENDING" = 0 ] && { echo "Already up to date with upstream ($TIP)."; exit 0; }
@@ -52,7 +52,7 @@ import re
 p = "package.json"
 s = open(p).read()
 pat = re.compile(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", re.S)
-meta = re.compile(r'^\s*"(version|name|homepage|desktopName|description)"\s*:|^\s*"(name|email)"\s*:', re.M)
+meta = re.compile(r'^\s*"(version|learnharnessVersion|name|homepage|desktopName|description)"\s*:|^\s*"(name|email)"\s*:', re.M)
 def keep_ours(m):
 	ours, theirs = m.group(1), m.group(2)
 	lines = [l for l in (ours + theirs).splitlines() if l.strip()]
@@ -65,6 +65,14 @@ if git diff --name-only --diff-filter=U | grep -qx package-lock.json && ! grep -
 	git checkout --theirs package-lock.json
 	npm install --package-lock-only --ignore-scripts --no-audit --no-fund >/dev/null
 	git add package-lock.json
+fi
+
+# Plugins state their minimum version in LearnHarness versions: record the one
+# this sync brings in, or new core plugins refuse to build and load.
+if ! grep -q '^<<<<<<< ' package.json; then
+	LH_VERSION=$(git show "$TIP:package.json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')
+	sed -i "s/\"learnharnessVersion\": \"[^\"]*\"/\"learnharnessVersion\": \"$LH_VERSION\"/" package.json
+	git diff --name-only --diff-filter=U | grep -qx package.json || git add package.json
 fi
 
 echo

@@ -190,6 +190,38 @@ async function shareLocalKeys(brainUrl, authFile, { fetch = globalThis.fetch, lo
 	return shared;
 }
 
+/** Resolve once the server has been unused for `quietMs`, or after `maxMs`
+ *  (a window left open must not block updates forever). `inUse` rejecting
+ *  means the server is gone: nothing to interrupt. */
+async function waitUntilIdle(inUse, { quietMs = 10 * 60_000, maxMs = 12 * 3600_000, everyMs = 30_000, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+	const start = now();
+	let lastUsed = start;
+	while (now() - start < maxMs) {
+		try {
+			if (await inUse()) lastUsed = now();
+		} catch {
+			return "gone";
+		}
+		if (now() - lastUsed >= quietMs) return "idle";
+		await sleep(everyMs);
+	}
+	return "waited";
+}
+
+/** Asks a running server whether it is in use. A server without the route
+ *  counts as unused. One that is slow or answers badly is busy, not gone:
+ *  only a refused connection rejects. */
+async function askInUse(url, { fetch = globalThis.fetch, timeoutMs = 10_000 } = {}) {
+	try {
+		const res = await fetch(`${url}/api/in-use`, { signal: AbortSignal.timeout(timeoutMs) });
+		if (res.status === 404) return false;
+		return !res.ok || (await res.json()).inUse !== false;
+	} catch (error) {
+		if (error?.cause?.code === "ECONNREFUSED") throw error;
+		return true;
+	}
+}
+
 /** Call onReplaced() once the file at `file` changes on disk (an update
  *  swapped the AppImage). Polls; returns a stop function. */
 function watchReplaced(file, onReplaced, everyMs = 60_000) {
@@ -220,4 +252,4 @@ function dropUnpackTmpdir(env = process.env) {
 	if (env.TMPDIR && env.APPDIR?.startsWith(`${env.TMPDIR.replace(/\/+$/, "")}/`)) delete env.TMPDIR;
 }
 
-module.exports = { dropUnpackTmpdir, isTailnetUrl, peerUrls, rememberedBrain, rememberBrain, findTailnetBrain, shareLocalKeys, DEFAULT_PORT, serveFile, servePort, writeServeUrl, clearServeUrl, readServeUrl, isUp, attachableServer, watchReplaced };
+module.exports = { waitUntilIdle, askInUse, dropUnpackTmpdir, isTailnetUrl, peerUrls, rememberedBrain, rememberBrain, findTailnetBrain, shareLocalKeys, DEFAULT_PORT, serveFile, servePort, writeServeUrl, clearServeUrl, readServeUrl, isUp, attachableServer, watchReplaced };

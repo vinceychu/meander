@@ -146,6 +146,13 @@ if (process.argv.includes("--browser-service")) {
 		app.setPath("userData", `${app.getPath("userData")}-dev`);
 	}
 
+	// Startup-only opt-out for suspected GPU/compositor faults (#191/#552).
+	// Electron requires this before app-ready. The separate browser-service
+	// instance above ignores the variable, preserving its demo GPU policy.
+	if (process.env.LH_DISABLE_GPU === "1") {
+		app.disableHardwareAcceleration();
+	}
+
 	// The whole normal boot — lock included — lives in this else: a helper is
 	// a SECOND instance of this very binary on purpose (the running app owns
 	// the lock), so it must never reach this check.
@@ -196,6 +203,15 @@ process.on("uncaughtException", (err) => {
 	}
 });
 
+let stdoutState = "unobserved";
+
+function stopMirroringStdout(err) {
+	stdoutState = "broken";
+	// The reader disappearing is normal. Keep other sink errors diagnosable
+	// without routing them back through the failed sink.
+	if (err?.code !== "EPIPE") log(`stdout failed: ${err?.stack ?? err}`);
+}
+
 /** A free TCP port (listen(0) → the kernel assigns one). The close→spawn
  *  race is theoretical; localhost ports are rarely contended, and a failed
  *  spawn surfaces in the health check with the child's stderr in the log. */
@@ -219,14 +235,19 @@ function freePort() {
 
 function log(line) {
 	const stamp = new Date().toISOString();
-	// The stdout write is guarded (EPIPE hardening, 2026-10-10): a packaged
-	// app launched with a consumer-owned pipe (a launcher that exits, a
-	// piped run) must not die on its next log line when the pipe breaks.
-	// The file below stays the durable channel.
-	try {
-		console.log(`[lh ${stamp}] ${line}`);
-	} catch {
-		/* stdout gone — userData/logs/main.log still carries it */
+	if (stdoutState !== "broken") {
+		try {
+			if (stdoutState === "unobserved") {
+				// A failed pipe can emit an async error instead of throwing.
+				// Don't let uncaughtException log back to that pipe (#1512).
+				// Observe it only once we actually use the log mirror.
+				process.stdout?.on("error", stopMirroringStdout);
+				stdoutState = "mirroring";
+			}
+			console.log(`[lh ${stamp}] ${line}`);
+		} catch (err) {
+			stopMirroringStdout(err);
+		}
 	}
 	// Belt and braces: also append to userData/logs so a misbehaving child
 	// can be diagnosed after the window is gone. Best effort only.
@@ -500,7 +521,7 @@ const ZOOM_LADDER = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
  * banner asks for an immediate restart via "lh:update-install"; we kill
  * the child server FIRST — deterministic ordering: the server lives
  * inside the .app bundle Squirrel is about to replace (extraResources),
- * and before-quit alone would race the swap. */
+ * and will-quit alone would race the swap. */
 // Every 4 hours (2026-10-27; was 24h): a published fix reaches open apps the same day.
 const UPDATE_CHECK_INTERVAL_MS = 4 * 60 * 60 * 1000;
 let autoUpdater = null; // electron-updater's, packaged builds only
@@ -1071,9 +1092,16 @@ async function serveMain() {
 	log(`serve: up on ${url}`);
 
 	setupAutoUpdater();
-	// Headless: install as soon as an update is downloaded; systemd restarts us.
-	autoUpdater?.on("update-downloaded", () => {
-		log("serve: update downloaded — installing and exiting for restart");
+	// Headless: an update waits until nobody is using this server, then
+	// installs; systemd restarts us.
+	let updateQueued = false;
+	autoUpdater?.on("update-downloaded", async () => {
+		if (updateQueued) return;
+		updateQueued = true;
+		log("serve: update downloaded — queued until the app is idle");
+		const why = await serveMode.waitUntilIdle(() => serveMode.askInUse(url));
+		if (stopping) return;
+		log(`serve: installing the update and exiting for restart (${why})`);
 		const child = serverProcess;
 		stopping = true;
 		serverProcess = null;
@@ -1101,7 +1129,11 @@ async function serveMain() {
 	setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
 	// The desktop app may update the shared AppImage first: restart onto it.
 	if (process.env.APPIMAGE) {
-		serveMode.watchReplaced(process.env.APPIMAGE, () => {
+		serveMode.watchReplaced(process.env.APPIMAGE, async () => {
+			if (!stopping) {
+				log("serve: the app file was updated — restarting once the app is idle");
+				await serveMode.waitUntilIdle(() => serveMode.askInUse(url));
+			}
 			log("serve: the app file was updated — exiting for restart");
 			// An update install may already have stopped the server (and set
 			// `stopping`), so stopAndExit would no-op: exit directly then.
@@ -1119,8 +1151,9 @@ async function main() {
 		if (process.platform !== "darwin") app.quit();
 	});
 
-	// The child must not outlive us — cover every quit path.
-	app.on("before-quit", killServer);
+	// Keep the server running while a window can still veto Quit (for example,
+	// via beforeunload in an embedded frame). Tear down after the windows close.
+	app.on("will-quit", killServer);
 	process.on("exit", killServer);
 	process.on("SIGHUP", killServer);
 
@@ -1335,7 +1368,7 @@ async function main() {
 		let messages;
 		if (app.isPackaged && !devUrl) {
 			const { dismissalStore, startMessages } = require("./startup-messages.cjs");
-			messages = startMessages(firstWindow, dismissalStore(app.getPath("userData")));
+			messages = startMessages(firstWindow, dismissalStore(app.getPath("userData")), require("../package.json").learnharnessVersion ?? app.getVersion());
 		}
 		ipcMain.handle("lh:startup-message:take", event => messages && fromFirstWindow(event) ? messages.take() : null);
 		ipcMain.handle("lh:startup-message:dismiss", (event, id) => !!messages && fromFirstWindow(event) && messages.dismiss(id));

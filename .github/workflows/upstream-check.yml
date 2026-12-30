@@ -23,7 +23,7 @@ jobs:
         run: |
           out=$(bash scripts/sync-upstream.sh --check)
           echo "$out"
-          n=$(echo "$out" | head -1 | cut -d' ' -f1)
+          n=${out%% *} # not `| head -1`: pipefail turns its SIGPIPE into exit 141
           echo "count=$n" >> "$GITHUB_OUTPUT"
           { echo 'body<<EOF_BODY'; echo '```'; echo "$out"; echo '```'; echo; echo 'Merge with `scripts/sync-upstream.sh`.'; echo 'EOF_BODY'; } >> "$GITHUB_OUTPUT"
       - name: Open or update the issue

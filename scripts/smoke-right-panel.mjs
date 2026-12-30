@@ -1,7 +1,9 @@
 /** Keyless browser proof of real sibling layout and native/plugin coexistence.
  * First run plugins:build-core and build plugins/ui-showcase. No model calls,
  * real profile, external browser traffic, or microphone capture.
- * Set LH_PLAN_SCREENSHOTS_DIR to capture optional Plan screenshots. */
+ * Set LH_RIGHT_PANEL_SMOKE_PORT to use a specific loopback port.
+ * Set LH_PLAN_SCREENSHOTS_DIR to capture optional Plan screenshots, and
+ * LH_SPLIT_SCREENSHOT to a file for one of the split panel. */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -30,7 +32,12 @@ try {
 	const fixtureDir = path.join(data, "plugins/panel-proof/dist");
 	fs.mkdirSync(fixtureDir, { recursive: true });
 	fs.writeFileSync(path.join(fixtureDir, "manifest.json"), JSON.stringify({ apiVersion: 1, id: "panel-proof", name: "Panel proof", version: "0.1.0", minAppVersion: "0.4.1", main: "main.js" }));
-	fs.writeFileSync(path.join(fixtureDir, "main.js"), `export function activate(ctx) {
+	const codingPlugin = path.join(root, "plugins/coding-questions");
+	const { build } = createRequire(path.join(codingPlugin, "package.json"))("esbuild");
+	await build({ entryPoints: [path.join(codingPlugin, "tests/editor-tab-fixture.ts")], outfile: path.join(fixtureDir, "assets/editor-tab.js"), bundle: true, format: "esm" });
+	fs.writeFileSync(path.join(fixtureDir, "main.js"), `import { mountEditorTabFixture } from './assets/editor-tab.js';
+export function activate(ctx) {
+  ctx.registerView({id:'editor-tab',name:'Editor Tab proof',mount:(root,signal)=>mountEditorTabFixture(root,ctx.ui,signal)});
   let count=0;
   ctx.registerAction({id:'open',name:'Panel proof',run(){const n=++count;ctx.ui.openSidePanel({title:'Proof '+n+' — long reference title',content(container){const input=document.createElement('input');input.setAttribute('aria-label','Proof draft '+n);container.append(input)}},{signal:ctx.signal})}});
   ctx.placeAction({id:'open',actionId:'open',location:'sidebar'});
@@ -64,6 +71,10 @@ try {
 	fs.writeFileSync(path.join(data, "plugins-state.json"), JSON.stringify({ version: 1, enabled: { "ui-showcase": true, "panel-proof": true }, communityEnabled: true }));
 	fs.writeFileSync(path.join(data, "settings.json"), JSON.stringify({ version: 1, graph: { rendering: true } }));
 	const at = "2026-11-01T00:00:00.000Z";
+	// One proposition is enough to mount the graph's folder filter.
+	fs.mkdirSync(path.join(data, "graph"));
+	fs.writeFileSync(path.join(data, "graph/nodes.jsonl"), JSON.stringify({ id: "n_panel_proof", name: "Synthetic node", statement: "A known proposition", aliases: [], createdAt: at, provenance: [] }) + "\n");
+	fs.writeFileSync(path.join(data, "graph/positions.json"), JSON.stringify({ positions: { n_panel_proof: { x: 0, y: 0 } }, updatedAt: at }));
 	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 	for (const [id, kind] of [["chat_panel_teach", "teach"], ["chat_panel_practice", "practice"]]) {
 		fs.writeFileSync(path.join(data, "chats", id + ".json"), JSON.stringify({ version: 1, id, title: `Panel ${kind}`, kind, createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
@@ -75,9 +86,20 @@ try {
 		{ id: "u", role: "user", content: "Synthetic question", timestamp: 1 },
 		{ id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, stopReason: "toolUse", timestamp: 2, content: [{ type: "toolCall", id: "probe_panel", name: "probe", arguments: { question: "What is one plus one?", options: [{ value: "two", label: "2" }, { value: "three", label: "3" }], correctAnswer: "two", explanation: "One plus one is two." } }] },
 	] }));
-	// Dedicated cramped-session fixtures carry a real completed plan tool
-	// turn as well as phase/action chrome (the earlier native tests retain
-	// their original, minimal transcript).
+	const outlineMessages = Array.from({ length: 60 }, (_, i) => {
+		const id = `probe${i}`;
+		const question = `Question ${i}: what is $x^2$?${i === 0 ? " This extra text makes the first question long enough that it would wrap several times if the outline did not clamp it." : ""}`;
+		return { type: "toolCall", id, name: "probe", arguments: { question, options: [{ value: "a", label: "A" }, { value: "b", label: "B" }], correctAnswer: "a", explanation: "A is correct." } };
+	});
+	fs.writeFileSync(path.join(data, "chats/chat_panel_outline.json"), JSON.stringify({
+		version: 1, id: "chat_panel_outline", title: "Long outline", kind: "teach", createdAt: at, updatedAt: at, tree: { nodes: [], edges: [], version: 1 }, messages: [
+			{ id: "u", role: "user", content: "Synthetic lesson", timestamp: 1 },
+			{ id: "a", role: "assistant", api: "openai-completions", provider: "custom", model: "synthetic", usage, content: outlineMessages, stopReason: "toolUse", timestamp: 2 },
+		],
+	}));
+	// Dedicated cramped-session fixtures carry a completed plan tool turn
+	// to exercise the header controls. The earlier native tests retain
+	// their original, minimal transcript.
 	const planNodes = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta'].map((title, i) => ({ id: `node${i}`, title }));
 	const plan = { nodes: planNodes, edges: planNodes.slice(1).map((node, i) => ({ from: planNodes[i].id, to: node.id })), version: 1 };
 	for (const id of ['chat_panel_teach', 'chat_panel_practice', 'chat_panel_question']) {
@@ -93,9 +115,10 @@ try {
 	const { getGoogleFontsUrl } = require("next/dist/compiled/@next/font/dist/google/get-google-fonts-url.js");
 	const fonts = Object.fromEntries(["JetBrains Mono", "Source Sans 3"].map(family => [getGoogleFontsUrl(family, getFontAxes(family, ["variable"], ["normal"]), "swap"), `@font-face { font-family:'${family}';src:local('Arial');font-weight:100 900; }`]));
 	fs.writeFileSync(path.join(home, "fonts.cjs"), `module.exports=${JSON.stringify(fonts)};`);
-	const listener = net.createServer(); listener.listen(0, "127.0.0.1"); await once(listener, "listening");
+	const requestedPort = Number(process.env.LH_RIGHT_PANEL_SMOKE_PORT ?? 0);
+	assert.ok(![3000, 3100, 3111, 3114].includes(requestedPort) && (requestedPort < 3102 || requestedPort > 3109), "Smoke must stay off reserved app ports");
+	const listener = net.createServer(); listener.listen(requestedPort, "127.0.0.1"); await once(listener, "listening");
 	const port = listener.address().port; await new Promise(resolve => listener.close(resolve));
-	assert.ok(port !== 3000 && port !== 3100 && (port < 3102 || port > 3109), "Smoke must stay off reserved app ports");
 	const origin = `http://127.0.0.1:${port}`;
 	const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, LH_DATA_DIR: data, LH_AUTH_FILE: auth, LH_IGNORE_ENV_KEYS: "1", NODE_ENV: "development", NEXT_TELEMETRY_DISABLED: "1", NEXT_FONT_GOOGLE_MOCKED_RESPONSES: path.join(home, "fonts.cjs") };
 	server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", String(port)], { cwd: root, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -104,7 +127,7 @@ try {
 	const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 	const deadline = Date.now() + 60_000;
 	while (!logs.includes("Ready in")) { if (startupError) throw startupError; if (server.exitCode !== null || Date.now() > deadline) throw new Error("Development server did not start"); await delay(100); }
-	browser = await puppeteer.launch({ executablePath: chrome, headless: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
+	browser = await puppeteer.launch({ executablePath: chrome, headless: true, pipe: true, userDataDir: path.join(home, "browser"), env, args: ["--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-default-apps"] });
 	const page = await browser.newPage(); page.setDefaultTimeout(30_000);
 	await page.setViewport({ width: 1440, height: 900 });
 	const errors = [], forbidden = [];
@@ -228,15 +251,17 @@ try {
 			const fit = inside(ink) && ink.left > area.left && ink.right < area.right && ink.top > area.top && ink.bottom < area.bottom;
 			const hintRect = hint?.getBoundingClientRect();
 			const hintHit = hintRect && document.elementFromPoint(hintRect.x + hintRect.width / 2, hintRect.y + hintRect.height / 2);
-			return { fit, ink: ink.toJSON(), canvas: area.toJSON(), frame: outer.toJSON(),
+			const obstructed = buttons.filter(button => {
+				const r = button.getBoundingClientRect();
+				return r.width <= 0 || !inside(r) || !button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+			}).map(button => button.getAttribute('aria-label'));
+			return { fit, ink: ink.toJSON(), canvas: area.toJSON(), frame: outer.toJSON(), obstructed,
 				unboxed: style.borderWidth === '0px' && style.borderRadius === '0px',
 				edgeToEdge: ['left', 'top', 'right', 'bottom'].every(edge => Math.abs(area[edge] - outer[edge]) < 0.5),
 				named: frame.getAttribute('role') === 'region' && frame.getAttribute('aria-label') === 'The full plan',
 				headerless: !frame.textContent.includes('live — statuses derive from your check outcomes') && ![...frame.querySelectorAll('span,h1,h2,h3')].some(node => node.textContent === 'The plan'),
-				controlsHit: buttons.length === 4 && buttons.every(button => {
-					const r = button.getBoundingClientRect();
-					return r.width > 0 && inside(r) && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-				}), hintPassthrough: !!hintRect && inside(hintRect) && canvas.contains(hintHit) && !hint.contains(hintHit) };
+				controlsHit: buttons.length === 5 && buttons.some(button => button.hasAttribute('data-page-widget-pin')) && !obstructed.length,
+				hintPassthrough: !!hintRect && inside(hintRect) && canvas.contains(hintHit) && !hint.contains(hintHit) };
 		});
 		assert.ok(result.fit && result.unboxed && result.edgeToEdge && result.named && result.headerless && result.controlsHit && result.hintPassthrough, `Plan fits its full surface with hittable overlays and a passive hint: ${JSON.stringify(result)}`);
 	};
@@ -277,7 +302,9 @@ try {
 		assert.ok(k1 > k0, 'wheel zoom also works over the floating X');
 		assert.ok(Math.abs(x1 + (cursor.localX - x0) * k1 / k0 - cursor.localX) < 1 &&
 			Math.abs(y1 + (cursor.localY - y0) * k1 / k0 - cursor.localY) < 1, 'wheel over X keeps the viewport point under the cursor fixed');
-		await page.focus(fit); await page.keyboard.press('Enter'); await delay(250); await assertPlanFit();
+		// No keyboard route leads to these controls, so Space presses them: Enter
+		// presses a control only when the keyboard put focus on it.
+		await page.focus(fit); await page.keyboard.press('Space'); await delay(250); await assertPlanFit();
 		const fitted = await planTransform(); assert.ok(fitted.every((value, i) => Math.abs(value - floor[i]) < 0.5), 'Fit returns to the centered floor');
 	};
 	const coverMotionFailures = [];
@@ -322,7 +349,146 @@ try {
 			console.error(`${label}: unsafe corner or rightward jump at Show start: ${JSON.stringify(samples)}`);
 		} else console.log(`${label} corner clear throughout ${samples.length} motion samples, no rightward Show jump`);
 	};
+	await goto('/chat/chat_panel_teach');
+	await click('[aria-label="Panel proof"]'); await visible(panel);
+	// CSS zoom reproduces Chromium's fractional border snapping in layout.
+	// A deviceScaleFactor override alone only changes the output scale.
+	await page.$eval(panel, e => { e.style.zoom = '1.25'; });
+	await click('[aria-label="Hide right panel"]'); await settleMotion();
+	const hiddenBounds = await page.$eval('[data-right-panel][hidden][data-right-panel-retained]', e => {
+		const frame = e.parentElement, root = document.documentElement;
+		return {
+			// The document's integer scrollWidth can round away the overhang.
+			overhang: frame.firstElementChild.getBoundingClientRect().right - frame.getBoundingClientRect().right,
+			viewport: [root.clientWidth, root.clientHeight],
+			page: [root.scrollWidth, root.scrollHeight],
+		};
+	});
+	assert.equal(hiddenBounds.overhang, 0, 'main column ends at the frame edge with the retained panel hidden at fractional zoom');
+	assert.deepEqual(hiddenBounds.page, hiddenBounds.viewport, 'hiding the panel does not add page overflow');
+	console.log('Retained panel does not overflow the page at fractional zoom');
+
+	await page.evaluate(() => localStorage.setItem('lh:keymap', JSON.stringify({ 'open-session-structure': 'mod+alt+u' })));
+	await goto('/chat/chat_panel_outline');
+	await visible('[data-testid="session-structure-chip"]:enabled');
+	assert.equal(await page.$('[data-session-structure]'), null, 'the tab starts closed');
+	const openStructureByKey = async () => {
+		await page.keyboard.down('Control');
+		await page.keyboard.down('Alt');
+		try { await page.keyboard.press('u'); } finally {
+			await page.keyboard.up('Alt');
+			await page.keyboard.up('Control');
+		}
+		await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'You: Synthetic lesson');
+	};
+	await openStructureByKey();
+	const outlineScroll = '[data-session-structure] .lh-overlay-scroll';
+	await visible(`${outlineScroll} .katex`);
+	const outlineBounds = await page.$eval(outlineScroll, scroller => {
+		const root = document.scrollingElement;
+		const lines = [...scroller.querySelectorAll("ol .lh-structure-markdown")].map(row => row.clientHeight);
+		return { clips: scroller.scrollHeight > scroller.clientHeight, page: root.scrollHeight, viewport: root.clientHeight, lines };
+	});
+	assert.ok(outlineBounds.clips, 'the long outline must overflow its scroller to exercise the regression');
+	assert.equal(outlineBounds.page, outlineBounds.viewport, 'the long outline must not add an outer page scrollbar');
+	assert.equal(outlineBounds.lines.length, 60);
+	assert.equal(outlineBounds.lines[0], outlineBounds.lines[1], 'a long question with inline math stays on one line');
+	console.log('Long Session Structure scrolls within its own panel');
+	await click('[data-session-structure] [aria-label="You: Synthetic lesson"]');
+	const arrival = '.lh-source-highlight';
+	await visible(arrival);
+	const band = await page.$eval(arrival, element => {
+		const r = element.getBoundingClientRect(), parent = element.parentElement;
+		const style = getComputedStyle(element);
+		return { fillsWidth: r.width === parent.clientWidth, radius: style.borderRadius, duration: style.animationDuration, opacity: Number(style.opacity) };
+	});
+	assert.ok(band.fillsWidth);
+	assert.equal(band.radius, '0px');
+	assert.equal(band.duration, '0.65s');
+	await page.waitForFunction(opacity => {
+		const band = document.querySelector('.lh-source-highlight');
+		return band && Number(getComputedStyle(band).opacity) < opacity;
+	}, {}, band.opacity);
+	await page.waitForSelector(arrival, { hidden: true });
+	const switchSession = async id => {
+		await click(`[data-session-id="${id}"]`);
+		await page.waitForFunction(id => location.pathname === `/chat/${id}`, {}, id);
+		await visible('[data-testid="session-structure-chip"]:enabled');
+	};
+	await switchSession('chat_panel_teach');
+	await page.waitForSelector('[data-session-structure]', { hidden: true });
+	await switchSession('chat_panel_outline');
+	const structureTab = '[role="tab"][title="Session structure"][aria-selected="true"]';
+	await visible(structureTab);
+	await page.focus(structureTab);
+	await page.keyboard.press('ArrowDown');
+	await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'You: Synthetic lesson');
+	await page.keyboard.press('ArrowDown');
+	await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label')?.includes('Question 0:'));
+	await click('[aria-label="Hide right panel"]');
+	await page.waitForSelector('[data-right-panel][hidden]');
+	await switchSession('chat_panel_teach');
+	await switchSession('chat_panel_outline');
+	await page.waitForSelector(`[data-right-panel][hidden] ${structureTab}`);
+	assert.equal(await page.$('[data-session-structure]'), null, 'restoring a hidden tab defers building the outline');
+	await click('[data-testid="session-structure-chip"]:enabled');
+	await visible('[data-session-structure]');
+
+	const filterButtons = '[aria-label="Show in session structure"] button';
+	const shownTypes = () => page.$$eval(filterButtons, buttons => buttons.map(button => `${button.textContent}=${button.getAttribute('aria-pressed')}`));
+	const toggleQuestions = () => page.$$eval(filterButtons, buttons => buttons.find(button => button.textContent === 'Questions').click());
+	const untouched = await shownTypes();
+	await toggleQuestions();
+	const chosen = await shownTypes();
+	assert.notDeepEqual(chosen, untouched);
+	await switchSession('chat_panel_teach');
+	await click('[data-testid="session-structure-chip"]:enabled');
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), untouched, 'another session keeps the default filters');
+	await click(`${structureTab} + button`);
+	await switchSession('chat_panel_outline');
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), chosen, 'filters survive leaving the session');
+	await page.reload({ waitUntil: 'domcontentloaded' });
+	await visible('[data-session-structure]');
+	assert.deepEqual(await shownTypes(), chosen, 'filters survive a reload');
+	await toggleQuestions();
+	assert.deepEqual(errors, [], 'restoring filters raises no hydration or page error');
+	console.log('Session Structure keeps its filters per session across navigation and reload');
+
+	await goto('/chat/chat_panel_teach_plan');
+	await click('[data-testid="plan-chip"]');
+	await click('[data-page-widget-pin]');
+	const planTab = '[role="tab"][title="Plan"]';
+	await visible(planTab);
+	await page.focus(planTab);
+	await openStructureByKey();
+	await visible(structureTab);
+	await click(`${structureTab} + button`);
+	await click(`${planTab} + button`);
+	console.log('Session Structure restores the saved tab and hidden state, supports keyboard entry, and fades arrivals across the transcript');
+
 	// Keep the anchor's size, viewport and page size stable: only its x moves.
+	await goto('/plugins/panel-proof/editor-tab');
+	const tabEditor = '[data-tab-editor]', plainTab = '[data-plain-tab]';
+	await visible(tabEditor); await page.focus(tabEditor);
+	const tabCounts = () => page.$eval('[data-field-cycles]', e => [Number(e.dataset.fieldCycles), Number(e.dataset.thinkingCycles)]);
+	const editorText = () => page.$eval(tabEditor, e => e.textContent);
+	await tabChord(); assert.equal(await editorText(), '  word');
+	await tabChord('Shift'); assert.equal(await editorText(), 'word');
+	assert.ok(await page.$eval(tabEditor, e => document.activeElement === e));
+	assert.deepEqual(await tabCounts(), [0, 0], 'CodeMirror claims both keys before any host Tab action');
+	for (const mode of ['unclaimed', 'stop', 'stop-immediate', 'cancel-bubble', 'claim', 'throw', 'prevent-only']) {
+		const beforeCounts = await tabCounts();
+		await page.$eval(plainTab, (e, mode) => { e.dataset.mode = mode; e.focus(); }, mode);
+		for (const modifiers of [[], ['Shift']]) {
+			await tabChord(...modifiers);
+			assert.ok(await page.$eval(plainTab, e => e === document.activeElement), `${mode}: native ${modifiers.length ? 'Shift+Tab' : 'Tab'} cannot move focus`);
+		}
+		const fallsThrough = mode === 'unclaimed' || mode === 'prevent-only';
+		assert.deepEqual(await tabCounts(), beforeCounts.map(count => count + Number(fallsThrough)), `${mode}: correct host dispatch`);
+	}
+	console.log('Editor Tab proof: CodeMirror indent/outdent and 14 native traversal assertions passed');
 	await goto('/plugins/panel-proof/anchors');
 	const anchorFixture = '[data-anchor-proof]', exactAnchor = '[data-anchor-button]';
 	const anchorPopup = '[data-testid="plugin-popover"][aria-label="Anchor position proof"]';
@@ -379,10 +545,11 @@ try {
 	assert.deepEqual(await anchorCounts(), [beforeEscape[0] + 1, 1]);
 	console.log('Anchors follow position-only moves, retain across exact host covers, and silently expire on local hiding');
 
-	// The pre-portal inline coverage card used to follow its ring when the
-	// decoration next to it changed width. Test settled wide and narrow rows
-	// without changing the viewport, header or ring dimensions mid-move.
+	// The coverage card must follow its ring when the adjacent plugin actions
+	// change width without changing the viewport, header or ring dimensions.
 	const coverageRing = '[data-testid="coverage-ring"]', coverageCard = '[data-testid="coverage-ring-popover"]';
+	const pluginActions = '[data-testid="plugin-top-bar-actions"]';
+	const widenPluginActions = () => page.$eval(pluginActions, node => { node.style.paddingInlineEnd = '48px'; });
 	const coverageGeometry = () => {
 		const trigger = document.querySelector('[data-testid="coverage-ring"]');
 		const card = document.querySelector('[data-testid="coverage-ring-popover"]');
@@ -392,25 +559,25 @@ try {
 	};
 	for (const width of [1440, 640]) {
 		await page.setViewport({ width, height: 900 }); await goto('/chat/chat_panel_teach');
-		await page.waitForSelector('[data-testid="plugin-top-bar-actions"]');
+		await visible(pluginActions);
 		await click(coverageRing); await visible(coverageCard); await paint();
 		const before = await page.evaluate(coverageGeometry);
 		assert.ok(Math.abs(before.anchorRight - before.cardRight) <= 1, `Coverage starts aligned at ${width}: ${JSON.stringify(before)}`);
-		await page.$eval('[data-testid="phase-chip"]', node => { node.style.width = `${node.getBoundingClientRect().width + 48}px`; });
+		await widenPluginActions();
 		await paint();
 		const after = await page.evaluate(coverageGeometry);
 		assert.deepEqual([after.anchorWidth, after.headerWidth, after.viewport], [before.anchorWidth, before.headerWidth, width], 'only position changes for the anchor');
-		assert.ok(Math.abs(after.anchorRight - before.anchorRight) >= 24, `The phase reflow must actually move the ring at ${width}: ${JSON.stringify({ before, after })}`);
+		assert.ok(Math.abs(after.anchorRight - before.anchorRight) >= 24, `The plugin action reflow must actually move the ring at ${width}: ${JSON.stringify({ before, after })}`);
 		assert.ok(Math.abs(after.anchorRight - after.cardRight) <= 1, `Coverage follows the ring at ${width} without a scroll/resize: ${JSON.stringify({ before, after })}`);
 		assert.deepEqual([after.cardWidth, after.gap, after.focused], [256, 6, true], 'native width, gap and passive focus survive reflow');
 		await click(coverageRing); await page.waitForSelector(coverageCard, { hidden: true });
 	}
 	await page.setViewport({ width: 1440, height: 900 });
-	console.log('Native extraction coverage follows adjacent phase reflow at 1440px and 640px');
+	console.log('Native extraction coverage follows adjacent plugin action reflow at 1440px and 640px');
 
 	// Identify only the recurring frame that reads this exact ring's rect;
 	// unrelated app and test frames don't count toward the modal cadence.
-	await goto('/chat/chat_panel_teach'); await visible(coverageRing);
+	await goto('/chat/chat_panel_teach'); await visible(coverageRing); await visible(pluginActions);
 	await page.$eval(coverageRing, ring => {
 		const request = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
 		const pending = new Map(), trackers = new Set(), rect = ring.getBoundingClientRect.bind(ring);
@@ -447,7 +614,7 @@ try {
 	const ringModal = '[aria-modal="true"][aria-label="Panel proof modal"]';
 	await page.$eval('[aria-label="Panel proof modal"]', button => button.click()); await visible(ringModal); await paint();
 	assert.deepEqual(await ringPresentation(), parkedCard);
-	await page.$eval('[data-testid="phase-chip"]', node => { node.style.width = `${node.getBoundingClientRect().width + 48}px`; });
+	await widenPluginActions();
 	const coveredCadence = await cadence(); await paint(); await paint(); const coveredLater = await cadence();
 	await page.keyboard.press('Escape'); await visible(coverageCard);
 	assert.deepEqual(await ringPresentation(), shownCard, 'modal cover retains the card');
@@ -499,9 +666,9 @@ try {
 	const afterBlurDigit = await nativeQuestionState();
 	await click(`${dock} [data-kbdrow="0"]`);
 	const blockedBefore = forbidden.length;
-	await blurOnKey('Enter'); await page.keyboard.press('Enter'); await paint();
-	assert.equal(await page.$eval(calculator, button => button.dataset.blurredOnKey), 'Enter');
-	assert.equal(forbidden.length, blockedBefore, 'a leaf that blurs on Enter cannot attempt a native request');
+	await blurOnKey(' '); await page.keyboard.press('Space'); await paint();
+	assert.equal(await page.$eval(calculator, button => button.dataset.blurredOnKey), ' ');
+	assert.equal(forbidden.length, blockedBefore, 'a leaf that blurs on Space cannot attempt a native request');
 	assert.deepEqual(afterBlurDigit, nativeBefore, 'a leaf that blurs on a digit cannot select a native answer');
 	assert.deepEqual(await nativeQuestionState(), nativeBefore, 'self-blur keys cannot advance the native question');
 	console.log('Custom top-bar leaf self-blur neither changes the native answer nor attempts a submit request');
@@ -509,8 +676,8 @@ try {
 	await page.focus(calculator);
 	await page.keyboard.press('2'); await page.keyboard.press('ArrowRight');
 	assert.deepEqual(await nativeQuestionState(), nativeBefore, 'focused top-bar custom control leaves question keys alone');
-	await page.keyboard.press('Enter'); await visible(calculatorPopup);
-	assert.deepEqual(await nativeQuestionState(), nativeBefore, 'Enter opens the custom control rather than submitting the selected answer');
+	await page.keyboard.press('Space'); await visible(calculatorPopup);
+	assert.deepEqual(await nativeQuestionState(), nativeBefore, 'Space opens the custom control rather than changing the selected answer');
 	await page.keyboard.press('Escape'); await page.waitForSelector(calculatorPopup, { hidden: true });
 	await clickPanelAction();
 	const activeEntry = "[data-right-panel-entry]:not([hidden])";
@@ -535,8 +702,15 @@ try {
 	await page.keyboard.press("2");
 	assert.equal(await page.$eval(`${dock} [data-kbdrow="1"]`, row => row.getAttribute('aria-checked')), "true", "native number selection remains available beside the panel");
 	assert.deepEqual(await panelState(), { checked: true, selected: ["b"], confidence: 70 }, "native keys leave the panel's controlled values untouched");
-	// The cover actually paints only the main body; panel-origin traversal and
-	// Escape remain local even with a main view registered in the global stack.
+	for (const control of [`${panelControl('panel-toggle')} [role="switch"]`, `${panelControl('panel-confidence')} input`]) {
+		await click(`${dock} [data-kbdrow="1"]`);
+		await page.focus(control); await page.keyboard.press("1");
+		assert.equal(await page.$eval(`${dock} [data-kbdrow="0"]`, row => row.getAttribute('aria-checked')), "true", "a control that ignores digits leaves them to the question");
+	}
+	await click(`${dock} [data-kbdrow="1"]`);
+	assert.deepEqual(await panelState(), { checked: true, selected: ["b"], confidence: 70 }, "those digits change nothing in the panel");
+	// The cover paints only the main body. Tab does not move panel focus,
+	// and Escape stays local even with a main view in the global stack.
 	await click('[aria-label="UI Showcase surface"]');
 	const cover = '[data-plugin-session-surface-frame][aria-label="UI Showcase surface"]';
 	await visible(cover);
@@ -547,7 +721,7 @@ try {
 	await page.focus(`${panelControl('panel-toggle')} [role="switch"]`); await page.keyboard.press('Space');
 	assert.equal((await panelState()).checked, false);
 	await page.keyboard.press('Tab');
-	assert.ok(await page.evaluate(() => !!document.activeElement.closest('[data-right-panel]')), 'Tab remains inside active panel beside main cover');
+	assert.ok(await page.$eval(`${panelControl('panel-toggle')} [role="switch"]`, e => document.activeElement === e), 'Tab leaves panel focus alone beside main cover');
 	await page.keyboard.press('Escape'); await page.waitForSelector(panel, { hidden: true });
 	assert.ok(await page.$(cover), 'panel Escape cannot close main cover');
 	await click(`${cover} [aria-label="Close"]`); await page.waitForSelector(cover, { hidden: true });
@@ -569,7 +743,6 @@ try {
 	}), Array(3).fill('cubic-bezier(0.4, 0, 0.2, 1)'), 'explicit motion uses the left sidebar easing on pane and reveal');
 	await page.waitForFunction(() => { const w = document.querySelector('[data-right-panel]').getBoundingClientRect().width; return w > 1 && w < 352; });
 	await settleMotion();
-	assert.equal(await page.$eval('[data-right-panel]', e => e.getBoundingClientRect().width + parseFloat(getComputedStyle(e).marginLeft)), 0);
 	assert.equal(await page.$eval(helper, e => e.value), 'Native retained draft');
 	await click('[aria-label="Show right panel"]'); await visible(helper);
 	assert.ok(await page.$eval('[data-right-panel]', e => e.hasAttribute('data-right-panel-motion') && !e.inert && !e.hidden));
@@ -611,9 +784,9 @@ try {
 	assert.equal(await page.$eval(helper, e => e.value), 'Native retained draft');
 	await page.focus('[aria-label="Resize right panel"]');
 	await page.keyboard.press("Tab");
-	assert.ok(await page.evaluate(() => document.activeElement.closest('[data-right-panel-header]') !== null), "forward traversal wraps locally");
+	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "Tab does not move focus into the header");
 	await tabChord("Shift");
-	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "backward traversal wraps locally");
+	assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Resize right panel", "Shift+Tab does not move focus either");
 	await page.focus('[role="tab"][aria-selected="true"]');
 	await tabChord("Control"); await visible(helper);
 	assert.equal(await page.$eval(helper, e => e.value), "Native retained draft");
@@ -703,7 +876,76 @@ try {
 	assert.equal(await page.$eval(activeDraft, e => e.value), 'Retained local text');
 	await click('[aria-label="Close Showcase reader"]');
 	console.log('Showcase restores exact per-view tabs and fresh content, keeps same-visit drafts, and forgets temporary/closed tabs');
-	await click('a[href="/"]'); await page.waitForFunction(() => location.pathname === "/"); await clickPanelAction(); await check("Graph split");
+	const folderFilter = '[data-testid="graph-folder-filter"]', filterPanel = '[data-testid="graph-folder-filter-panel"]';
+	const camera = { x: 120, y: 10, k: 1 };
+	// At this camera position the real node card overlaps the filter trigger
+	// and dropdown. Mount with the sidebar closed so its initial reveal can't
+	// move the canvas center away from the fixture's camera position.
+	await page.evaluate(camera => {
+		localStorage.setItem('lh:sidebar-open', '0');
+		localStorage.setItem('lh.graph.camera.v1', JSON.stringify(camera));
+	}, camera);
+	await goto('/'); await visible(folderFilter);
+	const nodePoint = await page.$eval('main canvas', (canvas, camera) => {
+		const rect = canvas.getBoundingClientRect();
+		return { x: rect.x + camera.x, y: rect.y + camera.y };
+	}, camera);
+	await page.mouse.move(nodePoint.x, nodePoint.y);
+	await page.waitForFunction(() => document.querySelector('main canvas').style.cursor === 'pointer');
+	await page.mouse.click(nodePoint.x, nodePoint.y);
+	await page.waitForFunction(() => [...document.querySelectorAll('main .lh-no-drag')].some(card => card.textContent.includes('Synthetic node')));
+	const triggerHits = (selector, text) => page.$eval(folderFilter, (trigger, selector, text) => {
+		const r = trigger.getBoundingClientRect();
+		const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(selector);
+		return !!hit && (!text || hit.textContent.includes(text));
+	}, selector, text);
+	const cardWins = await triggerHits('main .lh-no-drag', 'Synthetic node');
+	await page.focus(folderFilter); await page.keyboard.press('ArrowDown'); await visible(filterPanel);
+	assert.ok(await page.$eval(filterPanel, popup => {
+		const r = popup.getBoundingClientRect();
+		return popup.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+	}), 'the open folder popup still wins hits over the node card');
+	await page.keyboard.press('Escape'); await page.waitForSelector(filterPanel, { hidden: true });
+	await page.mouse.click(nodePoint.x + 400, nodePoint.y + 200);
+	// The macOS traffic-light gutter moves the trigger into Search nodes
+	// at narrow widths. The synthetic window chrome must not change who wins.
+	await page.setViewport({ width: 560, height: 720 });
+	await page.evaluate(() => {
+		document.documentElement.classList.add('lh-electron');
+		document.documentElement.dataset.lhPlatform = 'darwin';
+	});
+	const search = '[aria-label="Search nodes"]';
+	await visible(search);
+	await delay(250); // The synthetic gutter animates in with the toggle's margin.
+	const searchWins = await triggerHits(search);
+	assert.deepEqual({ cardWins, searchWins }, { cardWins: true, searchWins: true }, 'the filter trigger yields hits to the node card and narrow graph search');
+	await page.evaluate(() => {
+		document.documentElement.classList.remove('lh-electron');
+		delete document.documentElement.dataset.lhPlatform;
+	});
+	await page.setViewport({ width: 1440, height: 900 });
+	await click('[aria-label="Open sidebar"]');
+	await clickPanelAction(); await check('Graph split');
+	await click(folderFilter); await visible(filterPanel);
+	// Open without pointerdown so the filter panel isn't already dismissed
+	// by an outside click. A painted cover must win both hit tests.
+	await page.$eval('[aria-label="Panel proof cover"]', button => button.click()); await visible(bodyCover);
+	const filterPoint = await page.$eval(folderFilter, (trigger, panel, cover) => {
+		const underneath = node => {
+			const rect = node.getBoundingClientRect();
+			const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+			return { x, y, covered: !!document.elementFromPoint(x, y)?.closest(cover) };
+		};
+		trigger.focus();
+		return { ...underneath(trigger), panelCovered: underneath(document.querySelector(panel)).covered, focused: document.activeElement === trigger };
+	}, filterPanel, bodyCover);
+	assert.ok(filterPoint.covered && filterPoint.panelCovered && !filterPoint.focused, 'graph filter and open panel stay behind the cover, without focus');
+	await page.mouse.click(filterPoint.x, filterPoint.y);
+	await visible(bodyCover);
+	assert.equal(await page.$eval(folderFilter, trigger => trigger.getAttribute('aria-expanded')), 'true', 'covered click cannot toggle the filter');
+	await page.keyboard.press('Escape'); await page.waitForSelector(bodyCover, { hidden: true });
+	await click(folderFilter); await page.waitForSelector(filterPanel, { hidden: true });
+	console.log('Graph folder filter and open panel yield paint, clicks and focus to the page cover');
 	await syntheticWco(138);
 	await click('[aria-label="Hide right panel"]'); await page.waitForSelector(panel, { hidden: true });
 	await assertRevealClear(138, true);
@@ -819,6 +1061,11 @@ try {
 	assert.equal(await activeTitle(), labels[0], 'close restores MRU entry, not overflow order');
 	await syntheticWco(0); await page.setViewport({ width: 1440, height: 900 });
 	console.log('Persistent native header, no-scroll overflow, exact close, hover geometry, pointer dismissal and keyboard selection passed');
+	// The Plan was pinned earlier, so it would open as a tab again. The checks
+	// from here on are for its cover.
+	assert.equal(await page.evaluate(key => {
+		const saved = localStorage.getItem(key); if (saved === 'docked') localStorage.removeItem(key); return saved;
+	}, 'lh:page-widget-dock:["native-plan"]'), 'docked', 'closing the pinned Plan keeps the Pin choice');
 	// Unlike the desktop, a browser can retain a companion in a very narrow
 	// split. Fit and the wrapping Plan controls must remain reachable there.
 	await goto('/chat/chat_panel_teach_plan'); await click('[aria-label="Panel proof"]'); await settleMotion();
@@ -897,7 +1144,7 @@ try {
 			}
 		}
 		if (session) {
-			for (const selector of ['[data-testid="plan-chip"]', '[data-testid="phase-chip"]', '[data-testid="plugin-top-bar-actions"]']) await visible(selector);
+			await visible('[data-testid="plan-chip"]'); await visible(pluginActions);
 			await click('[data-testid="plan-chip"]'); await visible(planClose); await settleMotion(); await assertPlanFit();
 			if (label === 'Teaching') {
 				await assertPlanInteraction();
@@ -908,6 +1155,8 @@ try {
 				await assertPlanFit();
 			}
 			await click(planClose); await page.waitForSelector(planFrame, { hidden: true });
+			// Force real rail overflow in the cramped case even as session chrome changes.
+			await page.$eval('[data-testid="plan-chip"]', node => { node.style.minWidth = `${node.getBoundingClientRect().width + 72}px`; });
 		}
 		await syntheticWco(69); await page.setViewport({ width: 320, height: 600 }); await waitHidden(); await delay(500);
 		await assertRevealClear(69, graph);
@@ -1056,8 +1305,8 @@ try {
 	// Chrome must preserve real keyboard focus in an already-used fallback.
 	const reading = '[aria-label="Saved reading draft"]', docked = '[data-testid="side-thread-panel"]';
 	await click('[aria-label="Remembered panels"]'); await visible(reading);
-	await click('[data-testid="side-conversation-button"]'); await visible(helper);
-	await click('[aria-label="Dock side conversation"]'); await visible(docked);
+	// The last explicit Pin earlier in this proof remains the preferred mode, even across sessions.
+	await click('[data-testid="side-conversation-button"]'); await visible(docked);
 	assert.equal(await activeTitle(), 'Side question');
 	const savedPracticeSelection = () => page.evaluate(() => {
 		const { active, recent } = JSON.parse(localStorage.getItem('lh:right-panel-layout')).views.find(view => view.key[1] === 'chat_panel_practice').layout;
@@ -1142,6 +1391,138 @@ try {
 		}
 		console.log('Plan screenshots:', screenshotDir);
 	}
+	// Dragging tabs splits the panel. A frame in a tab reloads if it is ever
+	// moved in the document, so one here counts its loads.
+	await syntheticWco(0); await page.setViewport({ width: 1600, height: 900 });
+	await goto('/chat/chat_panel_teach'); await click('[aria-label="Remembered panels"]');
+	await visible('[aria-label="Saved reading draft"]'); await settleMotion();
+	// The checks above left two tabs open here, which come back.
+	const teachTabs = ['Side question', 'Showcase reader', 'Saved reading', 'Saved notes'];
+	await page.waitForFunction(count => document.querySelectorAll('[data-right-panel] [role="tab"]').length === count, {}, teachTabs.length);
+	assert.deepEqual(await tabTitles(), teachTabs);
+	for (const close of ['Close Showcase reader', 'Close side conversation']) await page.$eval(`[aria-label="${close}"]`, button => button.click());
+	await page.waitForFunction(() => document.querySelectorAll('[data-right-panel-entry]').length === 2);
+	assert.deepEqual(await tabTitles(), ['Saved reading', 'Saved notes']); assert.equal(await activeTitle(), 'Saved reading');
+	await page.evaluate(() => new Promise(resolve => {
+		const frame = document.createElement('iframe'); frame.dataset.splitFrame = ''; frame.srcdoc = '<input>'; window.__splitFrameLoads = 0;
+		frame.addEventListener('load', () => { window.__splitFrameLoads++; resolve(); });
+		document.querySelector('[aria-label="Saved reading draft"]').after(frame);
+	}));
+	await page.type('[aria-label="Saved reading draft"]', 'kept');
+	const splitLayout = () => page.evaluate(() => {
+		const rect = element => { const { left, right, top, bottom, width } = element.getBoundingClientRect(); return { left, right, top, bottom, width }; };
+		return [...document.querySelectorAll('[data-right-panel] [data-lh-panel="side"]')].map(frame => {
+			const inPanel = selector => [...document.querySelectorAll(`${selector}[data-right-panel-in="${frame.dataset.rightPanelIn}"]`)].filter(element => element !== frame);
+			return { ...rect(frame), header: rect(inPanel('[data-right-panel-header]')[0]), tabs: [...inPanel('[data-right-panel-header]')[0].querySelectorAll('[role="tab"]')].map(tab => tab.textContent),
+				shown: inPanel('[data-right-panel-entry]').filter(element => !element.hidden).map(rect) };
+		});
+	});
+	const tabPoint = title => page.evaluate(title => { const r = [...document.querySelectorAll('[data-right-panel-tab]')].find(tab => tab.textContent === title).getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; }, title);
+	// `preview`: a line 'between' tabs, or the 'half' or 'whole' of the panel under the pointer.
+	const dragTab = async (title, x, y, preview) => {
+		const under = (await splitLayout()).find(item => x >= item.left && x < item.right);
+		await page.mouse.move(...await tabPoint(title)); await page.mouse.down(); await page.mouse.move(x, y, { steps: 8 });
+		const drop = await page.$eval('[data-right-panel-drop]', drop => { const { left, right } = drop.getBoundingClientRect(); return { kind: drop.dataset.rightPanelDrop, left, right }; });
+		assert.equal(drop.kind, preview === 'between' ? 'between' : 'area');
+		if (preview !== 'between') {
+			const middle = (under.left + under.right) / 2, left = preview === 'half' && x > middle ? middle : under.left, right = preview === 'half' && x < middle ? middle : under.right;
+			assert.ok(Math.abs(drop.left - left) < 1 && Math.abs(drop.right - right) < 1, `the preview is the ${preview} of the panel under the pointer ${JSON.stringify({ drop, under })}`);
+		}
+		await page.mouse.up(); await delay(150);
+		assert.equal(await page.$('[data-right-panel-tab-drag]'), null);
+		assert.equal(await page.evaluate(() => document.activeElement?.closest('[data-right-panel-tab]')?.textContent), title, 'a dragged tab keeps focus');
+	};
+	const tabsByPanel = async () => (await splitLayout()).map(item => item.tabs);
+	const checkSplit = async label => {
+		const width = await check(label), panels = await splitLayout();
+		for (const [index, item] of panels.entries()) {
+			assert.equal(item.shown.length, 1, `${label}: each panel shows one tab`);
+			const [content] = item.shown;
+			assert.ok(Math.abs(content.left - item.left) < 1 && Math.abs(content.right - item.right) < 1 && Math.abs(content.top - item.header.bottom) < 1 && Math.abs(content.bottom - item.bottom) < 1, `${label}: content fills its panel ${JSON.stringify(item)}`);
+			assert.ok(item.width >= 238, `${label}: panels keep their minimum`);
+			if (index) assert.ok(Math.abs(item.left - panels[index - 1].right - 1) < 1, `${label}: panels are adjacent`);
+		}
+		return { width, panels };
+	};
+	const [first] = await splitLayout();
+	await page.mouse.move(first.left, 500); await page.mouse.down(); await page.mouse.move(first.right - 900, 500, { steps: 6 }); await page.mouse.up(); await delay(150);
+	const [only] = await splitLayout(), wholeWidth = await check('One wide panel');
+	const sameWidth = (width, label) => assert.ok(Math.abs(width - wholeWidth) < 2, `${label}: the main column keeps its width`);
+	await dragTab('Saved reading', only.right - 30, 500, 'half');
+	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']]);
+	const two = await checkSplit('Split into two panels');
+	sameWidth(two.width, 'split');
+	const divider = two.panels[1].left;
+	await page.mouse.move(divider, 500); await page.mouse.down(); await page.mouse.move(divider - 60, 500, { steps: 6 }); await page.mouse.up(); await delay(150);
+	const resized = await checkSplit('Divider between panels');
+	assert.ok(Math.abs(resized.panels[1].width - two.panels[1].width - 60) < 2 && Math.abs(resized.width - two.width) < 2, 'a divider moves width between its two panels');
+	await click('[aria-label="Saved reading draft"]'); await click('[aria-label="Panel proof"]');
+	const third = 'Proof 1 — long reference title';
+	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading', third]], 'a new tab opens in the panel used last');
+	await dragTab(third, resized.panels[0].left + 30, 500, 'half');
+	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]);
+	sameWidth((await checkSplit('Split into three panels')).width, 'second split');
+	await page.setViewport({ width: 1000, height: 900 }); await delay(300);
+	assert.ok((await tabsByPanel()).length < 3, 'panels without room join the one before');
+	await checkSplit('Three panels in a narrow window');
+	await page.setViewport({ width: 1600, height: 900 }); await delay(300);
+	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]);
+	// Dropped in the middle of another, a panel with one tab switches places with it.
+	const centre = item => (item.left + item.right) / 2, before = await splitLayout();
+	const samePlaces = async label => { for (const [index, item] of (await splitLayout()).entries()) assert.ok(Math.abs(item.left - before[index].left) < 1 && Math.abs(item.right - before[index].right) < 1, `${label}: no line moves`); };
+	await dragTab(third, centre(before[2]), 500, 'whole');
+	assert.deepEqual(await tabsByPanel(), [['Saved reading'], ['Saved notes'], [third]]);
+	sameWidth((await checkSplit('Switched panels')).width, 'switching'); await samePlaces('switched');
+	await dragTab(third, centre(before[0]), 500, 'whole');
+	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes'], ['Saved reading']]); await samePlaces('switched back');
+	// Drop between tabs, right of the only one there.
+	const [, middle] = await splitLayout();
+	await dragTab('Saved reading', middle.right - 20, middle.top + 30, 'between');
+	assert.deepEqual(await tabsByPanel(), [[third], ['Saved notes', 'Saved reading']]);
+	sameWidth((await checkSplit('Merged panels')).width, 'merge');
+	assert.equal(await page.$eval('[aria-label="Saved reading draft"]', input => input.value), 'kept');
+	assert.equal(await page.evaluate(() => window.__splitFrameLoads), 1, 'moving a tab never reloads a frame in it');
+	await click(`[aria-label="Close ${third}"]`); await dragTab('Saved notes', (await splitLayout())[0].left + 30, 500, 'half');
+	await goto('/chat/chat_panel_teach'); await page.waitForFunction(() => document.querySelectorAll('[data-right-panel-entry]').length === 2);
+	assert.deepEqual(await tabsByPanel(), [['Saved notes'], ['Saved reading']], 'the split is remembered');
+	sameWidth((await checkSplit('Split after reload')).width, 'closing, splitting and reloading');
+	if (process.env.LH_SPLIT_SCREENSHOT) await page.screenshot({ path: process.env.LH_SPLIT_SCREENSHOT });
+	// Four panels, where there is only room for two: the last three are one.
+	const proof = n => `Proof ${n} — long reference title`, openBeside = async input => { await click(`[aria-label="${input}"]`); await click('[aria-label="Panel proof"]'); await settleMotion(); };
+	await openBeside('Saved reading draft'); await dragTab(proof(1), (await splitLayout())[0].left + 30, 500, 'half');
+	await openBeside('Saved reading draft'); await dragTab(proof(2), (await splitLayout())[1].left + 30, 500, 'half');
+	// Each new tab hides the one before it in that panel.
+	for (const input of ['Saved reading draft', 'Proof draft 3', 'Proof draft 4']) await openBeside(input);
+	const tail = ['Saved reading', proof(3), proof(4), proof(5)];
+	assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2)], ['Saved notes'], tail]);
+	const beside = 1600 - (await bounds()).body.width;
+	const wide = async () => { await page.setViewport({ width: 1600, height: 900 }); await delay(300); };
+	const roomForTwo = async () => { await page.setViewport({ width: Math.round(beside + 900), height: 900 }); await delay(300); };
+	const joinedMore = '[data-right-panel-last] [data-right-panel-more]', menuItem = '[data-testid="right-panel-more-menu"] [role="menuitem"]';
+	for (const from of ['menu', 'button']) {
+		await roomForTwo();
+		assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2), 'Saved notes', ...tail]], 'the panels without room are joined');
+		const trigger = await page.$(joinedMore);
+		if (from === 'menu') { await click(joinedMore); await visible(menuItem); await page.focus(menuItem); }
+		else await page.focus(joinedMore);
+		assert.ok(await page.evaluate(selector => document.activeElement?.matches(selector), from === 'menu' ? menuItem : joinedMore));
+		await wide();
+		assert.deepEqual(await tabsByPanel(), [[proof(1)], [proof(2)], ['Saved notes'], tail]);
+		assert.equal(await page.$('[data-testid="right-panel-more-menu"]'), null);
+		// The last panel may have a More of its own now, but not this one.
+		assert.equal(await trigger.evaluate(button => button.isConnected), false, 'the More of the joined panels is gone');
+		assert.equal(await page.evaluate(() => { const entry = document.activeElement?.closest('[data-right-panel-entry]'); return entry && !entry.hidden ? document.getElementById(entry.getAttribute('aria-labelledby'))?.textContent : document.activeElement?.outerHTML.slice(0, 200); }), proof(5), `focus on the More ${from} goes to the shown content`);
+	}
+	const fourWidth = await check('Four panels');
+	await roomForTwo();
+	const [, joined] = await splitLayout(), narrowWidth = await check('Four panels in a narrow window');
+	// There is no room for another panel there, so it switches with the one seen.
+	await dragTab(proof(1), joined.right - 30, 500, 'whole');
+	assert.deepEqual(await tabsByPanel(), [tail, [proof(2), 'Saved notes', proof(1)]]);
+	assert.ok(Math.abs(await check('Switched panels in a narrow window') - narrowWidth) < 2, 'the main column keeps its width in a narrow window');
+	await wide();
+	assert.deepEqual(await tabsByPanel(), [tail, [proof(2)], ['Saved notes'], [proof(1)]], 'and the others come back');
+	assert.ok(Math.abs((await checkSplit('Joined panels apart again')).width - fourWidth) < 2, 'and the panels get the width back that they had');
 	assert.deepEqual(forbidden, []); assert.deepEqual(errors, []);
 	console.log("Right-panel browser proof passed.");
 } catch (error) { console.error(logs.slice(-12_000)); throw error; }

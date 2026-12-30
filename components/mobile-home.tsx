@@ -10,11 +10,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { BookOpenIcon, BrainIcon, ChevronRightIcon, MessageSquareIcon, NewspaperIcon, RepeatIcon, SparklesIcon } from "lucide-react";
-import { courseCompletion, nextStep, type Course, type CourseProgress } from "@/src/core";
+import { sessionKindOf } from "@/components/session-kind-catalog";
+import { useKindCatalog } from "@/components/session-kind-icon";
+import { courseCompletion, nextStep, type Course, type ChatKind, type CourseProgress } from "@/src/core";
 
 export const PAPER_URL = "https://vincentychu.com/paper/";
 
-type ChatRow = { id: string; title: string; updatedAt: string; kind: string; messageCount: number; pendingQuestion?: boolean };
+type ChatRow = { id: string; title: string; updatedAt: string; kind: ChatKind; messageCount: number; pendingQuestion?: boolean };
 type NoteRow = { path: string; title: string; mtime: number; folder: string };
 
 function ago(iso: string | number) {
@@ -68,6 +70,7 @@ export function MobileHome() {
 		return () => { live = false; };
 	}, []);
 
+	const catalog = useKindCatalog();
 	const last = chats?.[0];
 	const step = course ? nextStep(course.course, course.progress) : null;
 	const comp = course ? courseCompletion(course.course, course.progress) : null;
@@ -79,7 +82,7 @@ export function MobileHome() {
 			<div className="flex flex-col gap-2.5">
 				{last ? (
 					<Card testid="mh-continue" href={`/chat/${last.id}`} icon={SparklesIcon} label={last.pendingQuestion ? "Continue · waiting for you" : "Continue"}
-						title={last.title || "Untitled session"} sub={`${last.kind === "practice" ? "Practice" : "Teaching"} · ${ago(last.updatedAt)}`} accent />
+						title={last.title || "Untitled session"} sub={`${last.kind === "practice" ? "Practice" : sessionKindOf(catalog, last.kind)?.label ?? "Teaching"} · ${ago(last.updatedAt)}`} accent />
 				) : null}
 				<Card testid="mh-paper" href={PAPER_URL} icon={NewspaperIcon} label="Paper a Day"
 					title="Today's ML paper" sub="Read · explain back · build it · self-test" />

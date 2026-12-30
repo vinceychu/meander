@@ -13,6 +13,7 @@
  * propositions in one click; changes from other devices reload live, and
  * edits that collide with a newer copy on disk are caught, never lost.
  */
+import { setDeviceItem, type DeviceKey } from "@/components/device-storage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -124,9 +125,9 @@ function loadArr(key: string): string[] {
 		return [];
 	}
 }
-function save(key: string, v: unknown) {
+function save(key: DeviceKey, v: unknown) {
 	try {
-		localStorage.setItem(key, JSON.stringify(v));
+		setDeviceItem(key, JSON.stringify(v));
 	} catch {
 		/* private mode */
 	}

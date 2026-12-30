@@ -239,7 +239,7 @@ export function ProblemWorkspace({ courseId, problemId }: { courseId: string; pr
 					</Button>
 					<a
 						href={data.vscode.local}
-						className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						className="hidden md:inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 						title={data.folder}
 					>
 						<FolderOpenIcon className="size-3.5" />

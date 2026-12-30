@@ -25,8 +25,10 @@ import { PATHS } from "../../config.ts";
 import { applyPretestUpdate, applyProgress, pretestKey, type ChatBinding, type Course, type CourseProgress, type CourseProgressEntry, type PretestEntry, type PretestGrade, type PretestRecord, type ProblemStatus } from "../core/courses.ts";
 import { writeFileAtomicSync } from "./atomic-write.ts";
 
-/** One course's folder. */
+/** One course's folder. The id reaches here from URLs, and deleteCourse
+ *  removes the folder recursively, so it must be a single plain folder name. */
 export function courseDir(courseId: string): string {
+	if (!courseId || courseId.startsWith(".") || /[\\/\0]/.test(courseId)) throw new Error(`Invalid course id: ${JSON.stringify(courseId)}`);
 	return path.join(/* turbopackIgnore: true */ PATHS.courses, courseId);
 }
 
@@ -50,6 +52,42 @@ function pagesDir(courseId: string): string {
 	return path.join(/* turbopackIgnore: true */ courseDir(courseId), "pages");
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function readMap<T>(file: string): Record<string, T> {
+	try {
+		const raw: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+		return isRecord(raw) ? (raw as Record<string, T>) : {};
+	} catch {
+		return {};
+	}
+}
+
+/** The read half of a read-modify-write. An unreadable file must not count as
+ *  an empty one here: the write that follows would erase the learner's record.
+ *  Damaged bytes are kept beside the file; any other read failure throws. */
+function readMapForUpdate<T>(file: string): Record<string, T> {
+	let text: string;
+	try {
+		text = fs.readFileSync(file, "utf-8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+		throw error;
+	}
+	try {
+		const raw: unknown = JSON.parse(text);
+		if (isRecord(raw)) return raw as Record<string, T>;
+	} catch {
+		/* damaged: kept below */
+	}
+	const kept = `${file}.damaged-${Date.now()}`;
+	fs.copyFileSync(file, kept, fs.constants.COPYFILE_EXCL);
+	console.error(`[courses] ${file} is damaged; its contents were kept at ${kept}`);
+	return {};
+}
+
 /** The course ids on disk (the folder names). */
 export function listCourseIds(): string[] {
 	try {
@@ -66,9 +104,13 @@ export function listCourseIds(): string[] {
 /** Read one course record (null when it does not exist or is unreadable). */
 export function readCourse(courseId: string): Course | null {
 	try {
-		const raw = JSON.parse(fs.readFileSync(courseFile(courseId), "utf-8")) as Course;
-		if (!raw || typeof raw !== "object" || !Array.isArray(raw.units)) return null;
-		return raw;
+		const raw: unknown = JSON.parse(fs.readFileSync(courseFile(courseId), "utf-8"));
+		// One damaged plan must not break the list of every course.
+		if (!isRecord(raw) || typeof raw.updatedAt !== "string" || !Array.isArray(raw.units) || !raw.units.every((u) => isRecord(u) && Array.isArray(u.problems) && u.problems.every(isRecord))) {
+			console.error(`[course ${courseId}] malformed course.json, skipping it`);
+			return null;
+		}
+		return raw as unknown as Course;
 	} catch {
 		return null;
 	}
@@ -98,12 +140,7 @@ export function deleteCourse(courseId: string): void {
 
 /** The course's progress map (empty when there is none). */
 export function readProgress(courseId: string): CourseProgress {
-	try {
-		const raw = JSON.parse(fs.readFileSync(progressFile(courseId), "utf-8")) as CourseProgress;
-		return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-	} catch {
-		return {};
-	}
+	return readMap(progressFile(courseId));
 }
 
 /** Write the progress map. */
@@ -127,7 +164,7 @@ export function updateProgress(
 	},
 	now = new Date().toISOString(),
 ): CourseProgressEntry {
-	const progress = applyProgress(readProgress(courseId), courseId, update, now);
+	const progress = applyProgress(readMapForUpdate(progressFile(courseId)), courseId, update, now);
 	writeProgress(courseId, progress);
 	const key = `${update.unitId}/${update.problemId}`;
 	return progress[key]!;
@@ -137,12 +174,7 @@ export function updateProgress(
 
 /** The course's pretest record (empty when there is none or it is corrupt). */
 export function readPretest(courseId: string): PretestRecord {
-	try {
-		const raw = JSON.parse(fs.readFileSync(pretestFile(courseId), "utf-8")) as PretestRecord;
-		return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-	} catch {
-		return {};
-	}
+	return readMap(pretestFile(courseId));
 }
 
 /** Write the pretest record. */
@@ -161,7 +193,7 @@ export function updatePretest(
 	update: { answer?: string; reveal?: boolean; grade?: PretestGrade },
 	now = new Date().toISOString(),
 ): { ok: true; entry: PretestEntry } | { ok: false; error: string } {
-	const record = readPretest(courseId);
+	const record: PretestRecord = readMapForUpdate(pretestFile(courseId));
 	const result = applyPretestUpdate(record[pretestKey(unitId, questionId)], update, now);
 	if (!result.ok) return result;
 	record[pretestKey(unitId, questionId)] = result.entry;
@@ -176,12 +208,7 @@ interface PageIndex {
 }
 
 function readPageIndex(courseId: string): PageIndex {
-	try {
-		const raw = JSON.parse(fs.readFileSync(pagesIndexFile(courseId), "utf-8")) as PageIndex;
-		return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-	} catch {
-		return {};
-	}
+	return readMap(pagesIndexFile(courseId));
 }
 
 function pageFileName(url: string): string {
@@ -233,12 +260,7 @@ export interface CourseRequestRecord {
 }
 
 function readRequests(): Record<string, CourseRequestRecord> {
-	try {
-		const raw = JSON.parse(fs.readFileSync(REQUESTS_FILE, "utf-8")) as Record<string, CourseRequestRecord>;
-		return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-	} catch {
-		return {};
-	}
+	return readMap(REQUESTS_FILE);
 }
 
 /** One course's request (null when it was never recorded). */
@@ -248,7 +270,7 @@ export function readCourseRequest(courseId: string): CourseRequestRecord | null 
 
 /** Record a course's request (the course remembers where it came from). */
 export function writeCourseRequest(courseId: string, record: CourseRequestRecord): CourseRequestRecord {
-	const requests = readRequests();
+	const requests = readMapForUpdate<CourseRequestRecord>(REQUESTS_FILE);
 	requests[courseId] = record;
 	fs.mkdirSync(PATHS.courses, { recursive: true });
 	writeFileAtomicSync(REQUESTS_FILE, JSON.stringify(requests, null, "\t"), { allowInPlaceFallback: true });
@@ -261,13 +283,7 @@ const BINDINGS_FILE = path.join(/* turbopackIgnore: true */ PATHS.courses, "bind
 
 /** Which course each chat is working on (chatId → binding). */
 export function readChatBindings(): Record<string, ChatBinding> {
-	try {
-		const raw = JSON.parse(fs.readFileSync(BINDINGS_FILE, "utf-8")) as Record<string, ChatBinding>;
-		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-		return raw;
-	} catch {
-		return {};
-	}
+	return readMap(BINDINGS_FILE);
 }
 
 /** One chat's binding (null when it has none). */
@@ -277,7 +293,7 @@ export function chatBinding(chatId: string): ChatBinding | null {
 
 /** Bind a chat to a course (and optionally a problem). */
 export function bindChat(chatId: string, binding: ChatBinding): void {
-	const bindings = readChatBindings();
+	const bindings = readMapForUpdate<ChatBinding>(BINDINGS_FILE);
 	bindings[chatId] = binding;
 	fs.mkdirSync(PATHS.courses, { recursive: true });
 	writeFileAtomicSync(BINDINGS_FILE, JSON.stringify(bindings, null, "\t"), { allowInPlaceFallback: true });
