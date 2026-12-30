@@ -2,4 +2,4 @@
 # uses it as the merge base and rewrites it after a sync.
 repo=https://github.com/amosblomqvist/learnharness
 branch=main
-commit=3b2eedf2f3a6dbdeb0f3f6ee86fa35366fd2b7f0
+commit=b33ad5fc510168c4e5a2d91fdba66eef90f67771
