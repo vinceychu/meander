@@ -1060,6 +1060,7 @@ async function serveMain() {
 		return;
 	}
 	log(`serve: starting on ${url} · data dir: ${DATA_DIR()}`);
+	serveMode.dropUnpackTmpdir();
 	const child = await startServer(port, { desktop: false });
 	child.on("exit", () => {
 		if (!stopping) app.exit(1); // crashed: systemd restarts us
