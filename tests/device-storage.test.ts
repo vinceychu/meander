@@ -7,8 +7,9 @@ import { readPreference, updatePreference } from "../electron/ui-preference-valu
 
 /** One launch: a fresh localStorage over the one desktop file. */
 function launch(file: { raw: string | null }, local: Record<string, string> = {}) {
-	const items = new Map(Object.entries(local));
+	const items = new Map(Object.entries(local)), session = new Map<string, string>();
 	const win = {
+		sessionStorage: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => void session.set(k, v) },
 		localStorage: { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) },
 		lh: { uiPreferences: {
 			read: (key: string) => { const v = readPreference(key, file.raw); if (file.raw !== null && v === undefined) throw new Error("unreadable"); return v ?? null; },
@@ -26,6 +27,15 @@ test("night mode and notes tabs come back on the next launch, saved one at a tim
 	setDeviceItem("lh:theme", "light", first.window);
 	setDeviceItem("lh:notes-bookmarks", '["a.md"]', first.window);
 	assert.deepEqual(Object.fromEntries(launch(file).items), { "lh:theme": "light", "lh:notes-bookmarks": '["a.md"]' });
+});
+
+test("a reload keeps what this launch changed, even if the file missed it", () => {
+	const file = { raw: null as string | null };
+	const { window, items } = launch(file);
+	setDeviceItem("lh:theme", "light", window);
+	items.set("lh:theme", "dark");
+	restoreDeviceItems(window);
+	assert.equal(items.get("lh:theme"), "dark");
 });
 
 test("settings made before the file existed carry over; an unreadable file is left alone", () => {

@@ -1019,6 +1019,7 @@ export async function handleChatInput(
 	// the practitioner from turn 1 — no prober→teacher split, no
 	// plan/question tools; problem + conclude and the practice side-tool registry.
 	// buildAgent stays honored (the test seam is uniform across kinds).
+	const practicesGraph = sessionKind.status !== "plugin" || sessionKind.binding.recordKindId === NATIVE_GRAPH_RECORD_KIND;
 	const constructed: TeachingAgent = buildAgent
 		? buildAgent({ ...agentOpts, teaching, phase })
 		: phase === "free" ? createFreeAgent({
@@ -1036,8 +1037,7 @@ export async function handleChatInput(
 						// WHOLE graph fresh per pose — targets validate against every
 						// proposition, not just the session's picks (pickless sessions
 						// and future graph-tools poses stay valid).
-						...(sessionKind.status !== "plugin" || sessionKind.binding.recordKindId === NATIVE_GRAPH_RECORD_KIND
-							? { graphNodes: () => stores.graphStore.readNodes() } : {}),
+						...(practicesGraph ? { graphNodes: () => stores.graphStore.readNodes() } : {}),
 						...(sessionKind.status === "plugin"
 							? { practiceTargetSource: boundPracticeTargetSource(record, sessionKind, practiceHost, bindingCurrent) } : {}),
 						// THE RARELY-NEEDED SET (owner round 10): research + pdf jobs
@@ -1053,7 +1053,9 @@ export async function handleChatInput(
 						...(graphToolsEnabled(effective) ? { graph: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
 						// Spaced review (fork, 2026-10-26) + the learner's attached
 						// CLI tools (data/tools/*.json, picked at session creation).
-						review: { chatStore: stores.chatStore, graphStore: stores.graphStore },
+						// Review lists graph propositions as targets, so like
+						// graphNodes it is absent when the session has another record.
+						...(practicesGraph ? { review: { chatStore: stores.chatStore, graphStore: stores.graphStore } } : {}),
 						extraTools: cliAgentTools(record.tools),
 					},
 					agentOpts,

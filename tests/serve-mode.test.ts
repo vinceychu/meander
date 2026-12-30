@@ -42,6 +42,21 @@ describe("serve mode", () => {
 		assert.equal(await serve.waitUntilIdle(() => Promise.reject(new Error("down"))), "gone");
 	});
 
+	it("a slow or failing server counts as in use; only a refused connection is gone", async () => {
+		const server = http.createServer((req, res) => {
+			if (req.url === "/slow/api/in-use") return;
+			const status = req.url === "/old/api/in-use" ? 404 : req.url === "/bad/api/in-use" ? 500 : 200;
+			res.writeHead(status).end(JSON.stringify({ inUse: false }));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+		const ask = (at: string) => serve.askInUse(at, { timeoutMs: 200 });
+		assert.deepEqual([await ask(url), await ask(`${url}/old`), await ask(`${url}/bad`), await ask(`${url}/slow`)], [false, false, true, true]);
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(resolve));
+		await assert.rejects(ask(url));
+	});
+
 	it("clearServeUrl removes only this process's record", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-serve-"));
 		fs.writeFileSync(serve.serveFile(dir), JSON.stringify({ url: "http://127.0.0.1:1", pid: -1 }));

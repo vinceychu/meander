@@ -231,6 +231,9 @@ export function Home({
 	const reviewDue = useReviewDue();
 	const cliTools = useCliTools();
 	const startReview = () => {
+		// Due propositions live in the graph: leave a plugin record first, or
+		// the session would start in that plugin's kind without them.
+		pickRecord(GRAPH_RECORD_ID);
 		setMode("practice");
 		setPracticeProps(reviewDue.slice(0, REVIEW_SESSION_SIZE));
 		if (!topicRef.current.trim()) {

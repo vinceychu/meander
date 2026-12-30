@@ -20,5 +20,5 @@ test("every bundled core plugin accepts the recorded LearnHarness version", () =
 test("the plugin host uses it, not Meander's own version, and each sync updates it", () => {
 	assert.match(version, /^\d+\.\d+\.\d+$/);
 	assert.doesNotMatch(read("src/server/plugins.ts"), /appVersion: packageJson\.version/);
-	assert.match(read("scripts/sync-upstream.sh"), /learnharnessVersion/);
+	assert.match(read("scripts/sync-upstream.sh"), /\(version\|learnharnessVersion\|/, "its line conflicts together with version, and ours must win");
 });

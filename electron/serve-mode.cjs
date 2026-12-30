@@ -209,10 +209,17 @@ async function waitUntilIdle(inUse, { quietMs = 10 * 60_000, maxMs = 12 * 3600_0
 }
 
 /** Asks a running server whether it is in use. A server without the route
- *  (or an unexpected answer) counts as unused. */
-async function askInUse(url, { fetch = globalThis.fetch } = {}) {
-	const res = await fetch(`${url}/api/in-use`, { signal: AbortSignal.timeout(10_000) });
-	return res.ok && (await res.json()).inUse === true;
+ *  counts as unused. One that is slow or answers badly is busy, not gone:
+ *  only a refused connection rejects. */
+async function askInUse(url, { fetch = globalThis.fetch, timeoutMs = 10_000 } = {}) {
+	try {
+		const res = await fetch(`${url}/api/in-use`, { signal: AbortSignal.timeout(timeoutMs) });
+		if (res.status === 404) return false;
+		return !res.ok || (await res.json()).inUse !== false;
+	} catch (error) {
+		if (error?.cause?.code === "ECONNREFUSED") throw error;
+		return true;
+	}
 }
 
 /** Call onReplaced() once the file at `file` changes on disk (an update

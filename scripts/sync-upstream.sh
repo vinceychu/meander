@@ -52,7 +52,7 @@ import re
 p = "package.json"
 s = open(p).read()
 pat = re.compile(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", re.S)
-meta = re.compile(r'^\s*"(version|name|homepage|desktopName|description)"\s*:|^\s*"(name|email)"\s*:', re.M)
+meta = re.compile(r'^\s*"(version|learnharnessVersion|name|homepage|desktopName|description)"\s*:|^\s*"(name|email)"\s*:', re.M)
 def keep_ours(m):
 	ours, theirs = m.group(1), m.group(2)
 	lines = [l for l in (ours + theirs).splitlines() if l.strip()]
