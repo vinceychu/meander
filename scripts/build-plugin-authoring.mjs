@@ -105,6 +105,8 @@ export function buildPluginAuthoring({ root = path.resolve(import.meta.dirname, 
 	const publicDirectory = path.join(base, "public", "plugin-authoring");
 	ownedOutput(root, directory); ownedOutput(root, publicDirectory);
 	const app = JSON.parse(fs.readFileSync(sourcePath(root, path.join(root, "package.json"), "file"), "utf8"));
+	// Plugins are written against a LearnHarness version, not Meander's own number.
+	app.version = app.learnharnessVersion ?? app.version;
 	if (!/^\d+\.\d+\.\d+$/.test(app.version)) throw Error("Authoring requires a numeric app version");
 	const stage = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lh-authoring-")));
 	try {

@@ -39,6 +39,10 @@ const coreData = { directory: core.dataDirectory, ids: core.ids };
 /** Where plugin data directories live (community plugins/<id>/data, core
  *  core-plugin-data/<id>) — for host bookkeeping that spans every plugin. */
 export const pluginDataRoots = Object.freeze({ community: pluginDirectory, core: core.dataDirectory });
+/** Plugins and the community catalog state their minimum in LearnHarness versions.
+ * Meander numbers its own releases separately, so compare with the LearnHarness
+ * version it is synced to (scripts/sync-upstream.sh writes it). */
+const pluginAppVersion = packageJson.learnharnessVersion;
 type Host = ReturnType<typeof createPluginHost>;
 interface Runtime {
 	host: Host;
@@ -71,7 +75,7 @@ function runtime(): Runtime {
 	// not on the SDK context or on a mutable plugin registration.
 	let origin: { context: PluginToolContext; authority: JobDeliveryAuthority } | undefined;
 	const host = createPluginHost({
-		directory: pluginDirectory, core, appVersion: packageJson.version,
+		directory: pluginDirectory, core, appVersion: pluginAppVersion,
 		// The host first restores any interrupted build swap, then sweeps
 		// task records (including disabled packages), then discovers code.
 		recoverTaskRecords: () => Object.fromEntries(Object.entries(recoverPluginTaskRecords(pluginDirectory, coreData)).map(([id, error]) => [id, `Task recovery failed: ${error}`])),
@@ -160,4 +164,4 @@ export async function getPluginQuestionTypeResolver(): Promise<Host["resolveQues
 }
 export const pluginTransport = createPluginTransport({ getHost: getPluginHost, directory: pluginDirectory });
 
-export const communityPluginCatalog = createCommunityPluginCatalog({ getHost: getPluginHost, appVersion: packageJson.version, coreIds: core.ids });
+export const communityPluginCatalog = createCommunityPluginCatalog({ getHost: getPluginHost, appVersion: pluginAppVersion, coreIds: core.ids });

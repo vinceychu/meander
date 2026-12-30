@@ -16,7 +16,7 @@
  * Pure + browser-safe. Days are the host's local calendar days.
  */
 
-import { allReviewEvents, reviewStates, type ReviewDeps } from "./review.ts";
+import { allReviewEvents, isPracticeChat, reviewStates, type ReviewDeps } from "./review.ts";
 
 /** One gap between messages counts at most this much study time. */
 export const IDLE_CAP_MS = 5 * 60_000;
@@ -107,8 +107,8 @@ export function studyStatsFrom(deps: ReviewDeps, now: number): StudyStats {
 	const transcripts: Array<ReadonlyArray<{ role?: string; timestamp?: number }>> = [];
 	let practice = 0;
 	for (const s of summaries) {
-		if (s.kind === "practice") practice++;
 		const chat = deps.chatStore.getChat(s.id);
+		if (s.kind === "practice" || (chat && isPracticeChat(chat))) practice++;
 		if (chat) transcripts.push(chat.messages as ReadonlyArray<{ role?: string; timestamp?: number }>);
 	}
 	const { minutesByDate, studyDates } = studyTime(transcripts);

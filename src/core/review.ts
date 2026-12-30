@@ -29,6 +29,8 @@
  */
 
 import type { LhMessage } from "./native-messages.ts";
+import type { ChatSessionKindBinding } from "./contracts/chat.ts";
+import { isPluginSessionKindId, savedSessionKindBinding } from "./session-kinds.ts";
 import { PRACTICE_CONCLUDE_TOOL, PRACTICE_PROBLEM_TOOL } from "./native-messages.ts";
 
 const DAY_MS = 86_400_000;
@@ -251,7 +253,7 @@ export function describeDue(dueAt: number, now: number): string {
 export interface ReviewDeps {
 	chatStore: {
 		listChats(): ReadonlyArray<{ id: string; kind: string }>;
-		getChat(id: string): { id: string; messages: LhMessage[] } | null;
+		getChat(id: string): { id: string; messages: LhMessage[]; kind?: string; version?: number; sessionKindBinding?: ChatSessionKindBinding } | null;
 	};
 	graphStore: { readNodes(): ReadonlyArray<{ id: string; name: string; statement: string; createdAt: string }> };
 }
@@ -271,13 +273,20 @@ export interface ReviewSnapshot {
 	upcoming: ReviewQueueItem[];
 }
 
+/** Practice-shaped: native practice, or a plugin session kind whose saved
+ *  binding says so. The chat list leaves the binding out, so a plugin chat
+ *  is judged on its full record. */
+export function isPracticeChat(chat: { kind?: string; version?: number; sessionKindBinding?: ChatSessionKindBinding }): boolean {
+	return chat.kind === "practice" || savedSessionKindBinding(chat as Parameters<typeof savedSessionKindBinding>[0])?.shape === "practice";
+}
+
 /** Every review event across all practice sessions. */
 export function allReviewEvents(deps: ReviewDeps): ReviewEvent[] {
 	const events: ReviewEvent[] = [];
 	for (const summary of deps.chatStore.listChats()) {
-		if (summary.kind !== "practice") continue;
+		if (summary.kind !== "practice" && !isPluginSessionKindId(summary.kind)) continue;
 		const chat = deps.chatStore.getChat(summary.id);
-		if (chat) events.push(...reviewEventsFromMessages(chat.id, chat.messages));
+		if (chat && (summary.kind === "practice" || isPracticeChat(chat))) events.push(...reviewEventsFromMessages(chat.id, chat.messages));
 	}
 	return events;
 }

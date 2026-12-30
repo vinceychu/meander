@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+	allReviewEvents,
 	applyReview,
 	dueItems,
 	gradeFromConclude,
@@ -16,6 +17,7 @@ import {
 	reviewStates,
 	type ReviewDeps,
 } from "../src/core/review.ts";
+import { BOUND_PLUGIN_CHAT_VERSION, type ChatSessionKindBinding } from "../src/core/contracts/chat.ts";
 import type { LhMessage } from "../src/core/native-messages.ts";
 
 const DAY = 86_400_000;
@@ -166,5 +168,22 @@ describe("the fold + snapshot", () => {
 		assert.equal(snap.due.length, 1);
 		assert.equal(snap.due[0]!.lapses, 1); // the teach session was not counted
 		assert.equal(snap.due[0]!.name, "A");
+	});
+	it("counts a plugin session kind only when its saved binding is practice-shaped", () => {
+		const messages = [
+			assistantCall("p1", "problem", { target: ["n_a"] }, T0 + DAY),
+			result("p1"),
+			assistantCall("c1", "conclude", { outcome: "surrendered", rung: null }, T0 + DAY),
+			result("c1"),
+		];
+		const events = (shape: "practice" | "teaching") => allReviewEvents({
+			chatStore: {
+				listChats: () => [{ id: "c_x", kind: "drills:quick" }],
+				getChat: (id) => ({ id, messages, kind: "drills:quick", version: BOUND_PLUGIN_CHAT_VERSION, sessionKindBinding: { shape } as ChatSessionKindBinding }),
+			},
+			graphStore: { readNodes: () => [] },
+		});
+		assert.equal(events("practice").length, 1);
+		assert.equal(events("teaching").length, 0);
 	});
 });

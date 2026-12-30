@@ -6,6 +6,7 @@
 // a value, which they then also leave as it is.
 const { RIGHT_PANEL_LAYOUT_KEY, readViews, readSentViews, writeViews, writeReadViews, mergeViews } = require("./right-panel-layout-codec.cjs");
 const { STRUCTURE_FILTERS_KEY, readStructureFilters, writeStructureFilters } = require("./structure-filters-codec.cjs");
+const { DEVICE_VALUES_KEY, readDeviceValues, writeDeviceValues, mergeDeviceValues } = require("./device-values-codec.cjs");
 const { SHORTCUTS_KEY, readShortcuts, writeShortcuts } = require("./shortcuts-codec.cjs");
 
 const mergeFields = (saved, next) => ({ ...saved, ...next });
@@ -13,6 +14,7 @@ const codecs = new Map([
 	[RIGHT_PANEL_LAYOUT_KEY, { read: readViews, readSent: readSentViews, write: writeViews, writeRead: writeReadViews, merge: mergeViews, none: { version: 1, views: [] } }],
 	[STRUCTURE_FILTERS_KEY, { read: readStructureFilters, write: writeStructureFilters, merge: mergeFields }],
 	[SHORTCUTS_KEY, { read: readShortcuts, write: writeShortcuts, merge: mergeFields }],
+	[DEVICE_VALUES_KEY, { read: readDeviceValues, write: writeDeviceValues, merge: mergeDeviceValues }],
 ]);
 
 function codecFor(key) {

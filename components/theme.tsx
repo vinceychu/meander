@@ -15,6 +15,7 @@
  * button is components/theme-toggle.tsx.
  */
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { setDeviceItem } from "./device-storage";
 import { THEME_KEY } from "./theme-boot.ts";
 
 export { THEME_KEY };
@@ -79,7 +80,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 	const setMode = useCallback((next: ThemeMode) => {
 		setModeState(next);
 		try {
-			localStorage.setItem(THEME_KEY, next);
+			setDeviceItem(THEME_KEY, next);
 		} catch {
 			/* private mode: the switch still works for this page */
 		}
