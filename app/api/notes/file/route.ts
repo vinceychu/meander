@@ -1,7 +1,7 @@
 /**
  * /api/notes/file?path=… (2026-11-06)
- *   GET    → { content, mtime }
- *   PUT    { path, content, baseMtime? } → { mtime }   (409 = changed on disk)
+ *   GET    → { content, mtime, vault }
+ *   PUT    { path, content, baseMtime?, vault? } → { mtime }   (409 = changed on disk)
  *   POST   { path, content? } → create (409 = exists)
  *   DELETE ?path=…&attachments=1 → move to the vault trash
  */
@@ -25,21 +25,23 @@ export function GET(req: Request) {
 	if (url.searchParams.get("orphans") === "1") return Response.json({ attachments: notesOrphanAttachments(path) });
 	const content = notesVault.readText(path);
 	if (content === null) return Response.json({ error: "Not found" }, { status: 404 });
-	return Response.json({ path, content, mtime: notesVault.stat(path)?.mtime ?? 0 });
+	return Response.json({ path, content, mtime: notesVault.stat(path)?.mtime ?? 0, vault: notesVault.info().root });
 }
 
-async function body(req: Request): Promise<{ path: string; content: string; baseMtime?: number } | Response> {
-	const b = (await req.json().catch(() => null)) as { path?: unknown; content?: unknown; baseMtime?: unknown } | null;
+async function body(req: Request): Promise<{ path: string; content: string; baseMtime?: number; vault?: string } | Response> {
+	const b = (await req.json().catch(() => null)) as { path?: unknown; content?: unknown; baseMtime?: unknown; vault?: unknown } | null;
 	const path = Notes.cleanNotePath(b?.path);
 	if (!path) return Response.json({ error: "Invalid path" }, { status: 400 });
 	const content = typeof b?.content === "string" ? b.content : "";
 	if (content.length > MAX_NOTE_BYTES) return Response.json({ error: "Note too large" }, { status: 413 });
-	return { path, content, baseMtime: typeof b?.baseMtime === "number" ? b.baseMtime : undefined };
+	return { path, content, baseMtime: typeof b?.baseMtime === "number" ? b.baseMtime : undefined, vault: typeof b?.vault === "string" ? b.vault : undefined };
 }
 
 export async function PUT(req: Request) {
 	const b = await body(req);
 	if (b instanceof Response) return b;
+	// A window still showing another vault must not write its note into this one.
+	if (b.vault !== undefined && b.vault !== notesVault.info().root) return Response.json({ error: "Another vault is open now." }, { status: 412 });
 	try {
 		return Response.json({ mtime: notesWrite(b.path, b.content, { baseMtime: b.baseMtime }) });
 	} catch (err) {

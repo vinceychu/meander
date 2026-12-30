@@ -14,7 +14,7 @@
  * edits that collide with a newer copy on disk are caught, never lost.
  */
 import { setDeviceItem, type DeviceKey } from "@/components/device-storage";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
 	BookmarkIcon,
@@ -52,7 +52,11 @@ import { cn } from "@/lib/utils";
 import { NoteEditor, type EditorHost, type NoteEditorHandle } from "./note-editor";
 import { NoteReader } from "./note-reader";
 import { NotesGraph } from "./notes-graph";
+import { askName, AskNameHost } from "./ask-name";
 import { BaseView } from "./base-view";
+import { clearDraft, draftFailed, draftPaths, draftSent, dropDrafts, loadDrafts, moveDrafts, takeDraft, writeDraft } from "./note-drafts";
+import { NoteSaver, type SavingNote } from "./note-saver";
+import { VaultStore, type VaultState } from "./vault-store";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { SessionStarter } from "@/components/start-session";
 
@@ -66,6 +70,10 @@ interface Tab {
 	path: string | null;
 	text: string;
 	saved: string;
+	/** The vault it was read from. */
+	vault: string;
+	/** When `saved` was last known true (performance.now()). */
+	syncedAt: number;
 	mtime: number;
 	mode: Mode;
 	loaded: boolean;
@@ -155,12 +163,23 @@ function formatDate(fmt: string, d: Date): string {
 
 // ─── Component ──────────────────────────────────────────────────────────────
 
+/** `path` is `dir`, or in it. */
+const within = (path: string, dir: string) => path === dir || path.startsWith(dir + "/");
+const NO_INDEX: Notes.VaultIndex = { notes: [], files: [], folders: [], backlinks: {}, tags: {}, unresolved: {} };
+
 export function NotesApp() {
 	const router = useRouter();
 	const params = useSearchParams();
-	const [index, setIndex] = useState<Notes.VaultIndex | null>(null);
+	const [live, setIndex] = useState<Notes.VaultIndex | null>(null);
 	const [vault, setVault] = useState<{ root: string; custom: boolean; defaultRoot: string } | null>(null);
-	const [tabs, setTabs] = useState<Tab[]>([]);
+	const [tabs, renderTabs] = useState<Tab[]>([]);
+	// The newest tabs, ahead of the render: a save or a load that reads them
+	// between a keystroke and its render must see that keystroke.
+	const tabsRef = useRef(tabs);
+	const setTabs = useCallback((next: Tab[] | ((ts: Tab[]) => Tab[])) => {
+		tabsRef.current = typeof next === "function" ? next(tabsRef.current) : next;
+		renderTabs(tabsRef.current);
+	}, []);
 	const [activeId, setActiveId] = useState<string | null>(null);
 	const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
 	const [bookmarks, setBookmarks] = useState<string[]>([]);
@@ -182,18 +201,18 @@ export function NotesApp() {
 	const [renameInTree, setRenameInTree] = useState(false);
 	const [narrow, setNarrow] = useState(false);
 	const editorHandle = useRef<NoteEditorHandle | null>(null);
-	const tabsRef = useRef(tabs);
-	tabsRef.current = tabs;
-	const indexRef = useRef(index);
-	indexRef.current = index;
-	const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+	const indexRef = useRef(live);
+	indexRef.current = live;
+	const activeRef = useRef(activeId);
+	activeRef.current = activeId;
+	const saveTimers = useRef(new Map<string, { timer: ReturnType<typeof setTimeout>; since: number }>());
 	const textCache = useRef(new Map<string, string>());
 	const starter = useRef(new SessionStarter());
 	const booted = useRef(false);
 	const graphFromQuery = useRef(false);
 
 	const active = tabs.find((t) => t.id === activeId) ?? null;
-	const activeMeta = active?.path ? index?.notes.find((n) => n.path === active.path) ?? null : null;
+	const activeMeta = active?.path ? live?.notes.find((n) => n.path === active.path) ?? null : null;
 
 	const flash = useCallback((msg: string) => {
 		setToast(msg);
@@ -201,17 +220,28 @@ export function NotesApp() {
 	}, []);
 
 	// ── Index loading + live refresh (other devices, other apps) ──
+	const store = useRef(new VaultStore());
+	const show = useCallback((st: VaultState) => {
+		// Set here too: a caller that awaited refresh() reads it before the render.
+		indexRef.current = st.index;
+		setIndex(st.index);
+		setVault((v) => (v && v.root === st.vault.root && v.custom === st.vault.custom ? v : st.vault));
+		return st.index;
+	}, []);
+	/** Reload clean tabs whose file changed on disk. After every check, also one
+	 *  that brought nothing new: an earlier reload may have failed. */
+	const reloadChanged = useRef<(index: Notes.VaultIndex) => void>(() => {});
+	const openRef = useRef<(path: string) => void>(() => {});
 	const refresh = useCallback(async () => {
 		try {
-			const r = await api<{ index: Notes.VaultIndex; vault: { root: string; custom: boolean; defaultRoot: string } }>("/api/notes");
-			setIndex(r.index);
-			setVault(r.vault);
-			return r.index;
+			const index = show(await store.current.refresh());
+			reloadChanged.current(index);
+			return index;
 		} catch (err) {
 			flash(`Couldn't read the vault: ${(err as Error).message}`);
 			return null;
 		}
-	}, [flash]);
+	}, [flash, show]);
 
 	useEffect(() => {
 		setPrefs(load(PREFS_KEY, DEFAULT_PREFS));
@@ -230,52 +260,143 @@ export function NotesApp() {
 	}, []);
 
 	useEffect(() => {
-		void refresh();
-		const id = setInterval(() => {
-			if (document.visibilityState === "visible") void refresh();
-		}, 5000);
-		const onVis = () => document.visibilityState === "visible" && void refresh();
+		let mounted = true;
+		const poll = () => {
+			if (document.visibilityState === "visible" && !store.current.busy) void refresh();
+		};
+		void store.current.restore().then((copy) => {
+			if (!mounted) return;
+			if (copy) show(copy);
+			void refresh();
+		});
+		const id = setInterval(poll, 5000);
+		const onVis = poll;
 		document.addEventListener("visibilitychange", onVis);
 		return () => {
+			mounted = false;
 			clearInterval(id);
 			document.removeEventListener("visibilitychange", onVis);
 		};
-	}, [refresh]);
+	}, [refresh, show]);
 
-	const resolver = useMemo(() => (index ? new Notes.LinkResolver(index.files, index.notes) : null), [index]);
+	const resolver = useMemo(() => (live ? new Notes.LinkResolver(live.files, live.notes) : null), [live]);
 
-	// Reload clean tabs whose file changed on disk.
-	useEffect(() => {
-		if (!index) return;
-		for (const t of tabsRef.current) {
-			if (!t.path || !t.loaded || t.kind === "graph" || t.kind === "file") continue;
-			const f = index.files.find((x) => x.path === t.path);
-			if (!f) continue;
-			if (Math.abs(f.mtime - t.mtime) > 1 && t.text === t.saved) void loadTab(t.id, t.path, true);
+	// ── Saving ──
+	/** Closed tabs whose last edit is still on its way to the server. */
+	const closing = useRef(new Map<string, Tab>());
+	/** Paths being renamed: a save under the old name would bring it back. */
+	const moving = useRef<string[]>([]);
+	const [unsaved, setUnsaved] = useState<Record<string, string>>({});
+	const patchTab = useCallback((id: string, patch: Partial<Tab>) => {
+		const closed = closing.current.get(id);
+		if (closed) {
+			const next = { ...closed, ...patch };
+			// A conflict keeps its draft, and shows when the note is next opened.
+			if (next.text === next.saved || next.conflict) closing.current.delete(id);
+			else closing.current.set(id, next);
 		}
-	}, [index]);
+		setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+	}, [setTabs]);
+	const saver = useRef<NoteSaver>(null!);
+	saver.current ??= new NoteSaver({
+		get: (id): SavingNote | null => {
+			const t = tabsRef.current.find((x) => x.id === id && x.loaded) ?? closing.current.get(id);
+			return t && !(t.path && moving.current.some((from) => within(t.path!, from))) ? t : null;
+		},
+		put: ({ path, vault, mtime: baseMtime }, content) => {
+			draftSent(vault, path, content);
+			return api("/api/notes/file", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ path, content, baseMtime, vault }),
+			signal: AbortSignal.timeout(20_000),
+			});
+		},
+		read: (path) => api(`/api/notes/file?path=${encodeURIComponent(path)}`, { signal: AbortSignal.timeout(20_000) }),
+		onSaved: (id, saved, mtime) => {
+			const path = (tabsRef.current.find((t) => t.id === id) ?? closing.current.get(id))?.path;
+			if (path) textCache.current.set(path, saved);
+			patchTab(id, { saved, mtime, syncedAt: performance.now() });
+			// Typed during that save: the draft now builds on it.
+			const t = tabsRef.current.find((x) => x.id === id) ?? closing.current.get(id);
+			if (t?.path && t.text !== t.saved) writeDraft(t.vault, t.path, t.text, t.mtime);
+		},
+		onClean: (t, text) => t.path && clearDraft(t.vault, t.path, text),
+		onConflict: (id, mtime) => patchTab(id, { conflict: { mtime } }),
+		onRetry: (id, error) => setUnsaved((u) => {
+			const { [id]: _old, ...rest } = u;
+			return error === null ? rest : { ...rest, [id]: error };
+		}),
+	});
+	const flushSave = useCallback((id: string) => saver.current.flush(id), []);
 
 	// ── Tabs ──
-	const loadTab = useCallback(async (id: string, path: string, reload = false) => {
+	const loadTab = useCallback(async (id: string, path: string, reload: boolean | "discard" = false) => {
+		const asked = performance.now();
 		try {
-			const r = await api<{ content: string; mtime: number }>(`/api/notes/file?path=${encodeURIComponent(path)}`);
+			const [r] = await Promise.all([api<{ content: string; mtime: number; vault: string }>(`/api/notes/file?path=${encodeURIComponent(path)}`), loadDrafts()]);
+			// Text typed or saved while this was on its way is newer: keep it.
+			const now = tabsRef.current.find((t) => t.id === id);
+			if (!now || (reload !== "discard" && now.loaded && (now.text !== now.saved || now.syncedAt > asked))) return;
 			textCache.current.set(path, r.content);
+			if (reload === "discard") clearDraft(r.vault, path);
+			const draft = takeDraft(r.vault, path);
+			const kept = draft && draft.text !== r.content ? draft : null;
+			if (draft && !kept) clearDraft(r.vault, path);
+			const conflict = kept && kept.sent !== r.content && Math.abs(kept.mtime - r.mtime) > 1 ? { mtime: r.mtime } : null;
 			// A note can ask to open in reading view (front matter `meander-view: reading`): long reference tables read badly in the editor.
-			const wantsReading = !reload && String(Notes.parseFrontmatter(r.content).props["meander-view"] ?? "") === "reading";
+			const wantsReading = !reload && !kept && String(Notes.parseFrontmatter(r.content).props["meander-view"] ?? "") === "reading";
 			setTabs((ts) =>
 				ts.map((t) =>
 					t.id === id
-						? { ...t, text: r.content, saved: r.content, mtime: r.mtime, loaded: true, conflict: null, nonce: reload ? t.nonce + 1 : t.nonce, ...(wantsReading ? { mode: "reading" as Mode } : {}) }
+						? { ...t, vault: r.vault, text: kept?.text ?? r.content, saved: r.content, mtime: r.mtime, syncedAt: asked, loaded: true, conflict, nonce: reload ? t.nonce + 1 : t.nonce, ...(wantsReading ? { mode: "reading" as Mode } : {}) }
 						: t,
 				),
 			);
+			if (kept) {
+				flash("Restored text that had not been saved.");
+				void flushSave(id);
+			}
 		} catch (err) {
-			if ((err as { status?: number }).status === 404) {
-				setTabs((ts) => ts.filter((t) => t.id !== id));
-				flash(`${Notes.basename(path)} no longer exists.`);
+			if ((err as { status?: number }).status !== 404) {
+				// Offline or restarting: the tab stays, and tries again.
+				setTimeout(() => {
+					const t = tabsRef.current.find((x) => x.id === id);
+					if (t && !t.loaded && t.path === path) void loadTab(id, path);
+				}, 3000);
+				return;
+			}
+			await loadDrafts();
+			const root = store.current.state?.vault.root ?? (await store.current.refresh().catch(() => null))?.vault.root;
+			const draft = root === undefined ? null : takeDraft(root, path);
+			if (draft) {
+				// The file is gone but unsaved text is not: saving it puts the note back.
+				setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, vault: draft.vault, text: draft.text, saved: "", mtime: draft.mtime, syncedAt: asked, loaded: true, conflict: null } : t)));
+				void flushSave(id);
+				return;
+			}
+			const at = tabsRef.current.findIndex((t) => t.id === id);
+			if (at < 0) return;
+			setTabs((ts) => ts.filter((t) => t.id !== id));
+			const left = tabsRef.current;
+			setActiveId((cur) => (cur === id ? left[Math.min(at, left.length - 1)]?.id ?? null : cur));
+			flash(`${Notes.basename(path)} no longer exists.`);
+			if (left.length === 0) {
+				const idx = indexRef.current ?? (await refresh());
+				const newest = [...(idx?.notes ?? [])].sort((a, b) => b.mtime - a.mtime)[0];
+				if (newest && tabsRef.current.length === 0) openRef.current(newest.path);
 			}
 		}
-	}, [flash]);
+	}, [flash, flushSave, refresh, setTabs]);
+
+	reloadChanged.current = (index) => {
+		for (const t of tabsRef.current) {
+			if (!t.path || !t.loaded || t.kind === "graph" || t.kind === "file") continue;
+			const f = index.files.find((x) => x.path === t.path);
+			// Only an index asked for after this tab's own last load or save knows more than it.
+			if (f && Math.abs(f.mtime - t.mtime) > 1 && t.text === t.saved && store.current.state!.asOf > t.syncedAt) void loadTab(t.id, t.path, true);
+		}
+	};
 
 	const pushRecent = useCallback((path: string) => {
 		setRecent((r) => {
@@ -306,7 +427,12 @@ export function NotesApp() {
 				if (opts.sub) setTabs((ts) => ts.map((t) => (t.id === existing.id ? { ...t, scrollTo: scrollFor(t.text) } : t)));
 				return;
 			}
-			const tab: Tab = { id: newTabId(), kind, path, text: "", saved: "", mtime: 0, mode: prefs.defaultMode, loaded: kind === "file", conflict: null, nonce: 0 };
+			// A closed tab still saving this note: its draft comes back with the note.
+			for (const [id, t] of closing.current) if (t.path === path) {
+				closing.current.delete(id);
+				saver.current.drop(id);
+			}
+			const tab: Tab = { id: newTabId(), kind, path, vault: "", text: "", saved: "", mtime: 0, mode: load(PREFS_KEY, DEFAULT_PREFS).defaultMode, loaded: kind === "file", conflict: null, nonce: 0, syncedAt: 0 };
 			setTabs((ts) => {
 				const cur = ts.findIndex((t) => t.id === activeId);
 				const replace = !opts.newTab && cur >= 0 && ts[cur]!.text === ts[cur]!.saved && ts[cur]!.kind !== "graph";
@@ -323,60 +449,64 @@ export function NotesApp() {
 		[activeId, loadTab, narrow, prefs.defaultMode, pushRecent],
 	);
 
+	openRef.current = open;
+
 	const openGraph = useCallback(() => {
 		const existing = tabsRef.current.find((t) => t.kind === "graph");
 		if (existing) return setActiveId(existing.id);
-		const tab: Tab = { id: newTabId(), kind: "graph", path: null, text: "", saved: "", mtime: 0, mode: "live", loaded: true, conflict: null, nonce: 0 };
+		const tab: Tab = { id: newTabId(), kind: "graph", path: null, vault: "", text: "", saved: "", mtime: 0, mode: "live", loaded: true, conflict: null, nonce: 0, syncedAt: 0 };
 		setTabs((ts) => [...ts, tab]);
 		setActiveId(tab.id);
 	}, []);
 
-	const flushSave = useCallback(async (id: string) => {
-		const t = tabsRef.current.find((x) => x.id === id);
-		if (!t || !t.path || t.text === t.saved || t.conflict) return;
-		const text = t.text;
-		try {
-			const r = await api<{ mtime: number }>("/api/notes/file", {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ path: t.path, content: text, baseMtime: t.mtime }),
-			});
-			textCache.current.set(t.path, text);
-			setTabs((ts) => ts.map((x) => (x.id === id ? { ...x, saved: text, mtime: r.mtime } : x)));
-		} catch (err) {
-			const e = err as { status?: number; body?: { mtime?: number } };
-			if (e.status === 409) setTabs((ts) => ts.map((x) => (x.id === id ? { ...x, conflict: { mtime: e.body?.mtime ?? 0 } } : x)));
-			else flash(`Save failed: ${(err as Error).message}`);
-		}
-	}, [flash]);
-
 	const setText = useCallback(
 		(id: string, text: string) => {
 			setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, text } : t)));
-			const timers = saveTimers.current;
-			clearTimeout(timers.get(id));
-			timers.set(id, setTimeout(() => void flushSave(id), 600));
+			const t = tabsRef.current.find((x) => x.id === id);
+			if (t?.path) writeDraft(t.vault, t.path, text, t.mtime);
+			// 600 ms after the last key, and at least every 2 s of steady typing.
+			const timers = saveTimers.current, now = Date.now();
+			const since = timers.get(id)?.since ?? now;
+			clearTimeout(timers.get(id)?.timer);
+			const timer = setTimeout(() => {
+				timers.delete(id);
+				void flushSave(id);
+			}, Math.min(600, Math.max(0, since + 2000 - now)));
+			timers.set(id, { timer, since });
 		},
 		[flushSave],
 	);
 
-	// Save everything before leaving.
+	// Leaving: every unsaved edit is already a draft on this device, so nothing
+	// has to hold the window open (in the desktop app that blocks quitting).
 	useEffect(() => {
+		const saveAll = () => {
+			for (const t of tabsRef.current) void flushSave(t.id);
+		};
+		const onHide = () => document.visibilityState === "hidden" && saveAll();
+		const onOnline = () => saver.current.retryNow();
+		// Only text that is neither on the server nor on this disk holds the window.
 		const onUnload = (e: BeforeUnloadEvent) => {
-			if (tabsRef.current.some((t) => t.text !== t.saved && !t.conflict)) {
-				for (const t of tabsRef.current) void flushSave(t.id);
-				e.preventDefault();
-			}
+			if (tabsRef.current.some((t) => t.path && t.text !== t.saved && draftFailed(t.vault, t.path))) e.preventDefault();
 		};
 		window.addEventListener("beforeunload", onUnload);
+		window.addEventListener("pagehide", saveAll);
+		window.addEventListener("online", onOnline);
+		document.addEventListener("visibilitychange", onHide);
 		return () => {
+			window.removeEventListener("pagehide", saveAll);
+			window.removeEventListener("online", onOnline);
 			window.removeEventListener("beforeunload", onUnload);
-			for (const t of tabsRef.current) void flushSave(t.id);
+			document.removeEventListener("visibilitychange", onHide);
+			saveAll();
+			saver.current.stop();
 		};
 	}, [flushSave]);
 
 	const closeTab = useCallback(
 		(id: string) => {
+			const closed = tabsRef.current.find((t) => t.id === id);
+			if (closed && closed.text !== closed.saved) closing.current.set(id, closed);
 			void flushSave(id);
 			setTabs((ts) => {
 				const i = ts.findIndex((t) => t.id === id);
@@ -399,6 +529,8 @@ export function NotesApp() {
 
 	const createNote = useCallback(
 		async (opts: { folder?: string; title?: string; content?: string; open?: boolean; newTab?: boolean } = {}) => {
+			// Without the index every name looks free, and an old note would open as the new one.
+			if (!indexRef.current && !(await refresh())) return null;
 			const folder = opts.folder ?? (active?.path ? Notes.dirname(active.path) : prefs.newNoteFolder);
 			const title = (opts.title ?? "Untitled").replace(Notes.ILLEGAL_NAME_CHARS, " ").trim() || "Untitled";
 			const path = opts.title && !opts.folder && opts.title.includes("/") ? `${opts.title.replace(/\.md$/, "")}.md` : uniquePath(folder, title, ".md");
@@ -421,6 +553,7 @@ export function NotesApp() {
 	);
 
 	const createBase = useCallback(async () => {
+		if (!indexRef.current && !(await refresh())) return;
 		const folder = active?.path ? Notes.dirname(active.path) : "";
 		const path = uniquePath(folder, "Untitled", ".base");
 		await api("/api/notes/file", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content: Notes.stringifyBase(Notes.defaultBase()) }) });
@@ -428,34 +561,25 @@ export function NotesApp() {
 		open(path);
 	}, [active?.path, open, refresh, uniquePath]);
 
-	const createFolder = useCallback(
-		async (parent = "") => {
-			const name = prompt("Folder name");
-			if (!name) return;
-			const path = parent ? `${parent}/${name}` : name;
-			try {
-				await api("/api/notes/folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
-				await refresh();
-			} catch (err) {
-				flash((err as Error).message);
-			}
-		},
-		[flash, refresh],
-	);
-
 	const rename = useCallback(
 		async (from: string, to: string) => {
 			if (!to || from === to) return;
-			for (const t of tabsRef.current) if (t.path === from) await flushSave(t.id);
+			const moved = (p: string) => (within(p, from) ? to + p.slice(from.length) : null);
+			const ids = [...tabsRef.current, ...closing.current.values()].filter((t) => t.path && within(t.path, from)).map((t) => t.id);
+			await Promise.all(ids.map(flushSave));
+			moving.current = [...moving.current, from];
+			await Promise.all(ids.map((id) => saver.current.settled(id)));
+			const release = () => {
+				moving.current = moving.current.filter((p) => p !== from);
+				for (const id of ids) void flushSave(id);
+			};
 			try {
 				const r = await api<{ updated: string[] }>("/api/notes/rename", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from, to }) });
-				setTabs((ts) =>
-					ts.map((t) => {
-						if (t.path === from) return { ...t, path: to };
-						if (t.path?.startsWith(from + "/")) return { ...t, path: to + t.path.slice(from.length) };
-						return t;
-					}),
-				);
+				const move = (t: Tab): Tab => ({ ...t, path: (t.path && moved(t.path)) ?? t.path });
+				setTabs((ts) => ts.map(move));
+				for (const [id, t] of closing.current) closing.current.set(id, move(t));
+				if (store.current.state) moveDrafts(store.current.state.vault.root, moved);
+				release();
 				setBookmarks((b) => {
 					const next = b.map((x) => (x === from ? to : x.startsWith(from + "/") ? to + x.slice(from.length) : x));
 					save(BOOKMARKS_KEY, next);
@@ -467,10 +591,39 @@ export function NotesApp() {
 				if (r.updated.length) flash(`Updated links in ${r.updated.length} note${r.updated.length === 1 ? "" : "s"}.`);
 				void idx;
 			} catch (err) {
+				release();
 				flash((err as Error).message);
 			}
 		},
 		[flash, flushSave, loadTab, refresh],
+	);
+
+	/** A section is a folder. The open note can go straight into it. */
+	const [reveal, setReveal] = useState<{ path: string } | null>(null);
+	const createFolder = useCallback(
+		async (parent = "") => {
+			const note = active?.kind === "note" ? active.path : null;
+			const answer = await askName({
+				title: parent ? `New section in ${Notes.basename(parent)}` : "New section",
+				placeholder: "Name, for example HSK",
+				action: "Create",
+				...(note ? { option: `Move "${Notes.noteTitle(note)}" into it`, optionOn: !Notes.dirname(note) } : {}),
+			});
+			const name = answer?.name.replace(Notes.ILLEGAL_NAME_CHARS, " ").trim();
+			if (!answer || !name) return;
+			const path = parent ? `${parent}/${name}` : name;
+			try {
+				await api("/api/notes/folder", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+				if (note && answer.option) await rename(note, `${path}/${Notes.basename(note)}`);
+				else await refresh();
+				setLeftTab("files");
+				setLeftOpen(true);
+				setReveal({ path });
+			} catch (err) {
+				flash((err as Error).message);
+			}
+		},
+		[active?.kind, active?.path, flash, refresh, rename],
 	);
 
 	const remove = useCallback(
@@ -481,11 +634,15 @@ export function NotesApp() {
 				if (prefs.confirmDelete && !confirm(`Move "${Notes.noteTitle(path)}" to the vault trash?`)) return;
 				if (r.attachments.length) attachments = confirm(`Also delete ${r.attachments.length} attachment${r.attachments.length === 1 ? "" : "s"} only this note uses?\n\n${r.attachments.join("\n")}`);
 			} else if (prefs.confirmDelete && !confirm(`Move "${Notes.basename(path)}" to the vault trash?`)) return;
+			// The trash gets the last words too.
+			await Promise.all(tabsRef.current.filter((t) => t.path && within(t.path, path)).map((t) => flushSave(t.id)));
 			await api(`/api/notes/file?path=${encodeURIComponent(path)}${attachments ? "&attachments=1" : ""}`, { method: "DELETE" });
 			setTabs((ts) => ts.filter((t) => t.path !== path && !t.path?.startsWith(path + "/")));
+			// Deleted on purpose: an unsaved draft must not bring it back.
+			if (store.current.state) dropDrafts(store.current.state.vault.root, (p) => within(p, path));
 			await refresh();
 		},
-		[prefs.confirmDelete, refresh],
+		[prefs.confirmDelete, flushSave, refresh, setTabs],
 	);
 
 	const upload = useCallback(
@@ -509,7 +666,7 @@ export function NotesApp() {
 	);
 
 	// ── Daily notes, templates ──
-	const templates = useMemo(() => (index?.notes ?? []).filter((n) => prefs.templatesFolder && (n.folder === prefs.templatesFolder || n.folder.startsWith(prefs.templatesFolder + "/"))), [index, prefs.templatesFolder]);
+	const templates = useMemo(() => (live?.notes ?? []).filter((n) => prefs.templatesFolder && (n.folder === prefs.templatesFolder || n.folder.startsWith(prefs.templatesFolder + "/"))), [live, prefs.templatesFolder]);
 
 	const openDaily = useCallback(
 		async (date = new Date()) => {
@@ -545,8 +702,10 @@ export function NotesApp() {
 			const filled = Notes.fillTemplate(r.content, active?.path ? Notes.noteTitle(active.path) : "", new Date());
 			const fm = Notes.parseFrontmatter(filled);
 			if (active && fm.present && Object.keys(fm.props).length) {
-				const cur = Notes.parseFrontmatter(active.text);
-				const merged = Notes.withProps(active.text, { ...fm.props, ...cur.props });
+				// Typed while the template was loading: build on that.
+				const text = tabsRef.current.find((t) => t.id === active.id)?.text ?? active.text;
+				const cur = Notes.parseFrontmatter(text);
+				const merged = Notes.withProps(text, { ...fm.props, ...cur.props });
 				setText(active.id, merged);
 				setTabs((ts) => ts.map((t) => (t.id === active.id ? { ...t, nonce: t.nonce + 1 } : t)));
 				setTimeout(() => insertText(fm.body), 50);
@@ -623,13 +782,17 @@ export function NotesApp() {
 
 	// ── Boot: ?open / ?tag / ?create / ?view=graph, then the default file ──
 	useEffect(() => {
-		if (!index || booted.current) return;
-		booted.current = true;
+		if (booted.current) return;
 		const wantGraph = params.get("view") === "graph";
 		const p = params.get("open");
 		const tag = params.get("tag");
 		const create = params.get("create");
 		const st = load<{ tabs: string[]; active: string | null; recent: string[] }>(STATE_KEY, { tabs: [], active: null, recent: [] });
+		const pf = load(PREFS_KEY, DEFAULT_PREFS);
+		const last = !tag && !create && !wantGraph && !["daily", "new", "specific"].includes(pf.defaultOpen) && st.tabs?.length > 0;
+		// Known notes open at once. The rest needs the index, seconds away on a slow link.
+		if (!live && !(p && !wantGraph) && !last) return;
+		booted.current = true;
 		setRecent(st.recent ?? []);
 		const finish = () => {
 			if (!wantGraph) return;
@@ -649,8 +812,7 @@ export function NotesApp() {
 			void createNote({ title: create, folder: prefs.newNoteFolder }).then(() => finish());
 			return;
 		}
-		const pf = load(PREFS_KEY, DEFAULT_PREFS);
-		const exists = (x: string) => index.files.some((f) => f.path === x);
+		const exists = (x: string) => !live || live.files.some((f) => f.path === x);
 		if (pf.defaultOpen === "daily") {
 			void openDaily().then(() => finish());
 			return;
@@ -671,13 +833,29 @@ export function NotesApp() {
 			if (st.active && exists(st.active)) setTimeout(() => open(st.active!), 0);
 			return;
 		}
-		if (index.notes.length === 0) {
+		if (!live) return;
+		if (live.notes.length === 0) {
 			void seedWelcome().then(() => finish());
 			return;
 		}
-		open([...index.notes].sort((a, b) => b.mtime - a.mtime)[0]!.path);
+		open([...live.notes].sort((a, b) => b.mtime - a.mtime)[0]!.path);
 		finish();
-	}, [index]);
+	}, [live]);
+
+	// Unsaved text from a crash or a force quit comes back in a tab of its own,
+	// behind the note that is open.
+	const recovered = useRef<string | null>(null);
+	useEffect(() => {
+		const root = live ? store.current.state?.vault.root : undefined;
+		if (root === undefined || recovered.current === root) return;
+		recovered.current = root;
+		void loadDrafts().then(() => {
+			const missing = draftPaths(root).filter((p) => !tabsRef.current.some((t) => t.path === p));
+			if (!missing.length) return;
+			for (const p of missing) open(p, { newTab: true });
+			setActiveId((cur) => activeRef.current ?? cur);
+		});
+	}, [live, open]);
 
 	// Navigations inside the page (/notes?open=…, /notes?view=graph from the app sidebar).
 	useEffect(() => {
@@ -737,26 +915,26 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 		open("Welcome.md");
 	}, [open, refresh]);
 
-	const linkCount = index ? Notes.noteLinkCount(index.notes) : 0;
+	const linkCount = useMemo(() => (live ? Notes.noteLinkCount(live.notes) : 0), [live]);
 	const showRelatedEdges = prefs.showRelatedEdges ?? linkCount < Notes.RELATED_EDGES_AUTO_MAX_LINKS;
-	const vaultStamp = index ? index.files.map((f) => `${f.path}:${f.mtime}:${f.size}`).join("|") : "";
 	// Connections stays useful while the graph tab is in front: fall back to the last note.
 	const connectionPath = active?.kind === "note" && active.path ? active.path : lastNotePath;
-	const connectionMeta = connectionPath ? index?.notes.find((n) => n.path === connectionPath) ?? null : null;
+	const connectionMeta = connectionPath ? live?.notes.find((n) => n.path === connectionPath) ?? null : null;
 
 	useEffect(() => {
 		if (!showRelatedEdges) return;
 		let alive = true;
 		fetch("/api/notes/related?edges=1")
 			.then((r) => r.json())
-			.then((b: { edges?: Notes.RelatedEdge[] }) => {
+			.then((b: { edges?: Notes.RelatedEdge[]; tooLarge?: boolean }) => {
+				if (alive && b.tooLarge) flash("Too many notes to draw similarity lines.");
 				if (alive) setRelatedEdges(Array.isArray(b.edges) ? b.edges : []);
 			})
 			.catch(() => {});
 		return () => {
 			alive = false;
 		};
-	}, [showRelatedEdges, vaultStamp]);
+	}, [showRelatedEdges, live]);
 
 	const setShowRelatedEdges = useCallback((on: boolean) => {
 		setPrefs((p) => {
@@ -857,7 +1035,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 				{ id: "practice", label: "Practice this note", run: () => void teach("practice") },
 				{ id: "graph-import", label: "Add this note to the knowledge graph", run: () => void addToGraph() },
 				{ id: "rename", label: "Rename note", hint: "F2", run: () => active?.path && setRenaming(active.path) },
-				{ id: "move", label: "Move note to folder…", run: () => active?.path && setModal("move") },
+				{ id: "move", label: "Move note to section…", run: () => active?.path && setModal("move") },
 				{ id: "delete", label: "Delete note", run: () => active?.path && void remove(active.path) },
 				{ id: "bookmark", label: "Bookmark / unbookmark note", run: () => active?.path && toggleBookmark(active.path) },
 				{ id: "copy-link", label: "Copy wikilink to note", run: () => active?.path && resolver && void navigator.clipboard?.writeText(`[[${resolver.linkText(active.path)}]]`).then(() => flash("Link copied.")) },
@@ -881,6 +1059,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 	//    so the notes page owns ⌘O/⌘P/⌘N/⌘E/⌘W/⌘G while it's mounted) ──
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
+			if ((e.target as HTMLElement | null)?.closest?.("[data-testid=ask-name]")) return;
 			const mod = e.metaKey || e.ctrlKey;
 			const inEditor = !!(e.target as HTMLElement | null)?.closest?.("[data-lh-notes-keys]");
 			const claim = () => {
@@ -959,6 +1138,8 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 				const [t, sub] = target.split("#");
 				const p = t ? resolver?.resolve(t, active?.path ?? undefined) : active?.path;
 				if (p) open(p, { newTab, sub: sub ?? null });
+				// Before the index is here an existing note looks missing: do not create a second one.
+				else if (t && !resolver) flash("Your notes are still loading. Try again in a moment.");
 				else if (t) void createNote({ title: t, folder: prefs.newNoteFolder, newTab });
 			},
 			openTag: (tag) => {
@@ -969,7 +1150,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 			upload,
 			linkText: (p) => resolver?.linkText(p) ?? Notes.noteTitle(p),
 		}),
-		[resolver, active?.path, open, createNote, prefs.newNoteFolder, upload],
+		[resolver, active?.path, flash, open, createNote, prefs.newNoteFolder, upload],
 	);
 
 	const readNote = useCallback((p: string) => {
@@ -990,10 +1171,12 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 	const resolveForReading = useCallback((t: string) => resolver?.resolve(t, active?.path ?? undefined) ?? null, [resolver, active?.path]);
 
 	// ── Render ──
-	if (!index) {
+	// An open note does not wait for the index: the sidebar fills in when it comes.
+	if (!live && tabs.length === 0) {
 		return <div className="flex h-dvh items-center justify-center font-ui text-xs text-muted-foreground">Opening vault…</div>;
 	}
 
+	const index = live ?? NO_INDEX;
 	const fm = active?.kind === "note" ? Notes.parseFrontmatter(active.text) : null;
 	const fmLines = fm?.present ? active!.text.slice(0, fm.bodyStart).split("\n").length - 1 : 0;
 	const editorDoc = active?.kind === "note" ? (active.mode === "source" ? active.text : fm!.body) : "";
@@ -1056,15 +1239,24 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 							))}
 							<div className="ml-auto flex items-center">
 								<IconBtn icon={FilePlusIcon} label="New note" onClick={() => void createNote({ folder: prefs.newNoteFolder })} />
-								<IconBtn icon={FolderPlusIcon} label="New folder" onClick={() => void createFolder()} />
+								<IconBtn icon={FolderPlusIcon} label="New section" onClick={() => void createFolder()} />
 								<IconBtn icon={DatabaseIcon} label="New base" onClick={() => void createBase()} />
 								<IconBtn icon={CalendarDaysIcon} label="Today's note (⌘⇧D)" onClick={() => void openDaily()} />
 							</div>
 						</div>
 						<div className="min-h-0 flex-1 overflow-y-auto py-1">
 							{leftTab === "files" && (
+								<button type="button" data-testid="new-section" onClick={() => void createFolder()} className="mx-1 mb-1 flex h-7 w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
+									<FolderPlusIcon className="size-3.5 shrink-0" />
+									New section
+								</button>
+							)}
+							{leftTab === "files" && (
 								<FileTree
 									index={index}
+									reveal={reveal}
+									onRevealed={() => setReveal(null)}
+									loading={!live}
 									activePath={active?.path ?? null}
 									renaming={renameInTree ? renaming : null}
 									onRenameDone={(from, to) => {
@@ -1079,7 +1271,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 										const items = isFolder
 											? [
 													{ label: "New note here", icon: FilePlusIcon, run: () => void createNote({ folder: path }) },
-													{ label: "New folder here", icon: FolderPlusIcon, run: () => void createFolder(path) },
+													{ label: "New section here", icon: FolderPlusIcon, run: () => void createFolder(path) },
 													{ label: "Rename", icon: PencilIcon, run: () => { setRenameInTree(true); setRenaming(path); } },
 													{ label: "Delete", icon: Trash2Icon, run: () => void remove(path), danger: true },
 												]
@@ -1117,7 +1309,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 						</div>
 						<div className="flex items-center gap-1 border-t px-2 py-1.5 font-ui text-[10px] text-muted-foreground">
 							<span className="truncate" title={vault?.root}>
-								{index.notes.length} notes · {vault?.custom ? Notes.basename(vault.root) : "Meander vault"}
+								{live ? `${index.notes.length} notes` : "Loading"} · {vault?.custom ? Notes.basename(vault.root) : "Meander vault"}
 							</span>
 							<IconBtn icon={Settings2Icon} label="Notes settings" className="ml-auto" onClick={() => setModal("settings")} />
 						</div>
@@ -1188,11 +1380,11 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 													{ label: "Teach me this", icon: GraduationCapIcon, run: () => void teach("teach") },
 													{ label: "Practice this", icon: DumbbellIcon, run: () => void teach("practice") },
 													{ label: "Add to knowledge graph", icon: SparklesIcon, run: () => void addToGraph() },
-													{ label: "Add property", icon: PlusIcon, run: () => { const k = prompt("Property name"); if (k) setProps({ ...fm!.props, [k.trim()]: null }); } },
+													{ label: "Add property", icon: PlusIcon, run: () => void askName({ title: "Add property", placeholder: "Name", action: "Add" }).then((a) => a && setProps({ ...fm!.props, [a.name]: null })) },
 													{ label: "Insert template", icon: FileTextIcon, run: () => setModal("template") },
 													{ label: bookmarks.includes(active.path!) ? "Remove bookmark" : "Bookmark", icon: BookmarkIcon, run: () => toggleBookmark(active.path!) },
 													{ label: "Rename", icon: PencilIcon, run: () => setRenaming(active.path) },
-													{ label: "Move to folder…", icon: FolderOpenIcon, run: () => setModal("move") },
+													{ label: "Move to section…", icon: FolderOpenIcon, run: () => setModal("move") },
 													{ label: "Copy wikilink", icon: Link2Icon, run: () => resolver && void navigator.clipboard?.writeText(`[[${resolver.linkText(active.path!)}]]`).then(() => flash("Link copied.")) },
 													{ label: "Delete", icon: Trash2Icon, run: () => void remove(active.path!), danger: true },
 												],
@@ -1203,8 +1395,8 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 							</div>
 							{active.conflict && (
 								<div className="mx-4 mt-2 flex flex-wrap items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2 font-ui text-xs">
-									This note changed on disk (another device or app) while you were editing.
-									<button type="button" className="rounded border px-2 py-0.5 hover:bg-accent" onClick={() => void loadTab(active.id, active.path!, true)}>
+									This note changed on disk (another device or app) while you were editing. Your text is kept on this device until you choose.
+									<button type="button" className="rounded border px-2 py-0.5 hover:bg-accent" onClick={() => void loadTab(active.id, active.path!, "discard")}>
 										Load the disk version
 									</button>
 									<button
@@ -1241,7 +1433,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 											readNote={readNote}
 											onOpen={(p, sub, newTab) => open(p, { sub, newTab })}
 											onTag={host.openTag}
-											onCreate={(t) => void createNote({ title: t, folder: prefs.newNoteFolder })}
+											onCreate={(t) => host.openLink(t, false)}
 											onToggleTask={(i) => {
 												const task = Notes.extractTasks(active.text)[i];
 												if (task) setText(active.id, Notes.toggleTaskLine(active.text, task.line, localDate(Date.now())));
@@ -1281,7 +1473,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 								</button>
 								<span>{Notes.wordCount(active.text)} words</span>
 								<span>{active.text.length} characters</span>
-								<span>{active.conflict ? "conflict" : active.text === active.saved ? "saved" : "saving…"}</span>
+								<span title={unsaved[active.id]} className={cn(unsaved[active.id] && "text-destructive")}>{active.conflict ? "conflict" : active.text === active.saved ? "saved" : unsaved[active.id] ? (draftFailed(active.vault, active.path!) ? "can't save: keep this window open" : "can't reach the server, kept on this device") : "saving…"}</span>
 							</div>
 						</div>
 					)}
@@ -1314,7 +1506,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 										path={connectionPath}
 										meta={connectionMeta}
 										index={index}
-										indexKey={vaultStamp}
+										indexKey={index}
 										showRelated={showRelatedEdges}
 										relatedEdges={relatedEdges}
 										onOpenNote={(p, opts) => {
@@ -1368,6 +1560,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 			</div>
 
 			{/* Overlays */}
+			<AskNameHost />
 			{modal === "switcher" && (
 				<Picker
 					placeholder="Find or create a note…"
@@ -1377,7 +1570,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 						setModal(null);
 						open(k, { newTab });
 					}}
-					onCreate={(q) => {
+					onCreate={!live ? undefined : (q) => {
 						setModal(null);
 						void createNote({ title: q, folder: q.includes("/") ? undefined : prefs.newNoteFolder });
 					}}
@@ -1408,7 +1601,7 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 			)}
 			{modal === "move" && active?.path && (
 				<Picker
-					placeholder="Move to folder…"
+					placeholder="Move to section… (type a new name to create it)"
 					items={[{ key: "", label: "/ (vault root)", detail: "", aliases: [], mtime: 0 }, ...index.folders.map((f) => ({ key: f, label: f, detail: "", aliases: [], mtime: 0 }))]}
 					onPick={(k) => {
 						setModal(null);
@@ -1432,6 +1625,9 @@ graph LR; Note-->Lesson; Note-->Practice; Note-->Graph
 					}}
 					onVault={async (path) => {
 						try {
+							const all = [...tabsRef.current, ...closing.current.values()];
+							await Promise.all(all.map((t) => flushSave(t.id)));
+							if ([...tabsRef.current, ...closing.current.values()].some((t) => t.path && t.text !== t.saved)) throw new Error("A note is not saved yet. Switch the vault once it is.");
 							await api("/api/notes/vault", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
 							setTabs([]);
 							setActiveId(null);
@@ -1681,15 +1877,48 @@ function buildTree(index: Notes.VaultIndex): TreeNode {
 	};
 	for (const f of index.folders) ensure(f);
 	for (const f of index.files) ensure(Notes.dirname(f.path)).children.push({ name: Notes.basename(f.path), path: f.path, folder: false, children: [] });
+	const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 	const sort = (n: TreeNode) => {
-		n.children.sort((a, b) => (a.folder !== b.folder ? (a.folder ? -1 : 1) : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })));
+		n.children.sort((a, b) => (a.folder !== b.folder ? (a.folder ? -1 : 1) : byName.compare(a.name, b.name)));
 		n.children.forEach(sort);
 	};
 	sort(root);
 	return root;
 }
 
-function FileTree({ index, activePath, renaming, onRenameDone, onOpen, onMove, onContext }: { index: Notes.VaultIndex; activePath: string | null; renaming: string | null; onRenameDone: (from: string, to: string | null) => void; onOpen: (p: string, newTab: boolean) => void; onMove: (from: string, toFolder: string) => void; onContext: (e: React.MouseEvent, path: string, folder: boolean) => void }) {
+/** Every row is this tall, so only the rows on screen are drawn. */
+const TREE_ROW = 24;
+
+interface FileTreeProps {
+	index: Notes.VaultIndex;
+	/** The index has not arrived yet. */
+	loading: boolean;
+	/** Open the way to this path and scroll to it (a new object each time). */
+	reveal: { path: string } | null;
+	onRevealed: () => void;
+	activePath: string | null;
+	renaming: string | null;
+	onRenameDone: (from: string, to: string | null) => void;
+	onOpen: (p: string, newTab: boolean) => void;
+	onMove: (from: string, toFolder: string) => void;
+	onContext: (e: React.MouseEvent, path: string, folder: boolean) => void;
+}
+
+/** Redrawn only when what it shows changes, not on every keystroke in a note. */
+function FileTree(props: FileTreeProps) {
+	const latest = useRef(props);
+	latest.current = props;
+	const [on] = useState(() => ({
+		onRevealed: () => latest.current.onRevealed(),
+		onRenameDone: (from: string, to: string | null) => latest.current.onRenameDone(from, to),
+		onOpen: (p: string, newTab: boolean) => latest.current.onOpen(p, newTab),
+		onMove: (from: string, toFolder: string) => latest.current.onMove(from, toFolder),
+		onContext: (e: React.MouseEvent, path: string, folder: boolean) => latest.current.onContext(e, path, folder),
+	}));
+	return <FileTreeRows index={props.index} loading={props.loading} reveal={props.reveal} activePath={props.activePath} renaming={props.renaming} {...on} />;
+}
+
+const FileTreeRows = memo(function FileTreeRows({ index, loading, reveal, onRevealed, activePath, renaming, onRenameDone, onOpen, onMove, onContext }: FileTreeProps) {
 	const tree = useMemo(() => buildTree(index), [index]);
 	const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(loadArr("lh:notes-collapsed")));
 	const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -1701,8 +1930,57 @@ function FileTree({ index, activePath, renaming, onRenameDone, onOpen, onMove, o
 			save("lh:notes-collapsed", [...n]);
 			return n;
 		});
-	const render = (node: TreeNode, depth: number): React.ReactNode =>
-		node.children.map((c) => {
+	const rows = useMemo(() => {
+		const list: { node: TreeNode; depth: number }[] = [];
+		const walk = (node: TreeNode, depth: number) => {
+			for (const c of node.children) {
+				list.push({ node: c, depth });
+				if (c.folder && !collapsed.has(c.path)) walk(c, depth + 1);
+			}
+		};
+		walk(tree, 0);
+		return list;
+	}, [tree, collapsed]);
+	const box = useRef<HTMLDivElement>(null);
+	const [target, setTarget] = useState<string | null>(null);
+	useEffect(() => {
+		if (!reveal) return;
+		setTarget(reveal.path);
+		onRevealed();
+		setCollapsed((c) => {
+			const n = new Set([...c].filter((p) => reveal.path !== p && !reveal.path.startsWith(p + "/")));
+			save("lh:notes-collapsed", [...n]);
+			return n;
+		});
+	}, [reveal, onRevealed]);
+	useEffect(() => {
+		// Its row may only come with the next index.
+		const at = target === null ? -1 : rows.findIndex((r) => r.node.path === target);
+		const scroller = box.current?.parentElement;
+		if (at < 0 || !scroller) return;
+		scroller.scrollTop = Math.max(0, at * TREE_ROW - scroller.clientHeight / 3);
+		setTarget(null);
+	}, [target, rows]);
+	const [span, setSpan] = useState<[number, number]>([0, 60]);
+	useEffect(() => {
+		const scroller = box.current?.parentElement;
+		if (!scroller) return;
+		const measure = () => {
+			// Steps of 10 rows with 20 spare each way: most scrolling draws nothing.
+			const from = Math.max(0, Math.floor(scroller.scrollTop / TREE_ROW / 10) * 10 - 20);
+			const to = from + Math.ceil(scroller.clientHeight / TREE_ROW / 10) * 10 + 50;
+			setSpan((s) => (s[0] === from && s[1] === to ? s : [from, to]));
+		};
+		measure();
+		scroller.addEventListener("scroll", measure, { passive: true });
+		const size = new ResizeObserver(measure);
+		size.observe(scroller);
+		return () => {
+			scroller.removeEventListener("scroll", measure);
+			size.disconnect();
+		};
+	}, []);
+	const draw = ({ node: c, depth }: { node: TreeNode; depth: number }): React.ReactNode => {
 			const isOpen = !collapsed.has(c.path);
 			const pad = { paddingLeft: 8 + depth * 14 };
 			if (renaming === c.path) {
@@ -1714,15 +1992,15 @@ function FileTree({ index, activePath, renaming, onRenameDone, onOpen, onMove, o
 					onRenameDone(c.path, clean && clean !== stem ? `${dir ? dir + "/" : ""}${clean}${ext}` : null);
 				};
 				return (
-					<div key={c.path} style={pad} className="pr-2">
+					<div key={c.path} style={pad} className="h-6 pr-2">
 						<input autoFocus defaultValue={stem} onFocus={(e) => e.currentTarget.select()} onBlur={(e) => done(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") done(e.currentTarget.value); if (e.key === "Escape") onRenameDone(c.path, null); }} className="w-full rounded border bg-background px-1 py-0.5 text-xs" />
 					</div>
 				);
 			}
 			if (c.folder)
 				return (
-					<div key={c.path}>
 						<button
+							key={c.path}
 							type="button"
 							style={pad}
 							draggable
@@ -1732,13 +2010,11 @@ function FileTree({ index, activePath, renaming, onRenameDone, onOpen, onMove, o
 							onDrop={(e) => { e.preventDefault(); setDropTarget(null); const p = e.dataTransfer.getData("application/x-lh-note"); if (p && p !== c.path && !c.path.startsWith(p + "/")) onMove(p, c.path); }}
 							onClick={() => toggle(c.path)}
 							onContextMenu={(e) => onContext(e, c.path, true)}
-							className={cn("flex w-full items-center gap-1 rounded-md py-1 pr-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", dropTarget === c.path && "bg-accent ring-1 ring-ring")}
+							className={cn("flex h-6 w-full items-center gap-1 rounded-md pr-2 text-left text-xs text-muted-foreground hover:bg-accent hover:text-foreground", dropTarget === c.path && "bg-accent ring-1 ring-ring")}
 						>
 							{isOpen ? <ChevronDownIcon className="size-3 shrink-0" /> : <ChevronRightIcon className="size-3 shrink-0" />}
 							<span className="truncate">{c.name}</span>
 						</button>
-						{isOpen && render(c, depth + 1)}
-					</div>
 				);
 			const kind = kindOf(c.path);
 			return (
@@ -1754,16 +2030,30 @@ function FileTree({ index, activePath, renaming, onRenameDone, onOpen, onMove, o
 					onClick={(e) => onOpen(c.path, e.metaKey || e.ctrlKey)}
 					onAuxClick={(e) => e.button === 1 && onOpen(c.path, true)}
 					onContextMenu={(e) => onContext(e, c.path, false)}
-					className={cn("flex w-full items-center gap-1.5 rounded-md py-1 pr-2 text-left text-xs hover:bg-accent", activePath === c.path ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}
+					className={cn("flex h-6 w-full items-center gap-1.5 rounded-md pr-2 text-left text-xs hover:bg-accent", activePath === c.path ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground")}
 					data-testid="tree-file"
 				>
 					{kind === "base" ? <DatabaseIcon className="size-3 shrink-0 opacity-70" /> : kind === "file" ? <ImageIcon className="size-3 shrink-0 opacity-70" /> : null}
 					<span className="truncate">{kind === "note" ? Notes.noteTitle(c.name) : c.name}</span>
 				</button>
 			);
-		});
+	};
+	const from = Math.min(span[0], rows.length), to = Math.min(span[1], rows.length);
+	// The row being renamed stays drawn wherever it is, or scrolling would drop the typed name.
+	const renamed = renaming === null ? -1 : rows.findIndex((r) => r.node.path === renaming);
+	const drawn: React.ReactNode[] = [];
+	let next = 0;
+	const drawRange = (a: number, b: number, gap: string) => {
+		drawn.push(<div key={gap} className="shrink-0" style={{ height: (a - next) * TREE_ROW }} />, ...rows.slice(a, b).map(draw));
+		next = b;
+	};
+	if (renamed >= 0 && renamed < from) drawRange(renamed, renamed + 1, "gap-before");
+	drawRange(from, to, "gap");
+	if (renamed >= to) drawRange(renamed, renamed + 1, "gap-after");
+	drawRange(rows.length, rows.length, "gap-end");
 	return (
 		<div
+			ref={box}
 			className="flex min-h-full flex-col px-1"
 			onDragOver={(e) => e.preventDefault()}
 			onDrop={(e) => {
@@ -1771,10 +2061,11 @@ function FileTree({ index, activePath, renaming, onRenameDone, onOpen, onMove, o
 				if (p && Notes.dirname(p) !== "" && e.target === e.currentTarget) onMove(p, "");
 			}}
 		>
-			{tree.children.length === 0 ? <Empty text="No notes yet." /> : render(tree, 0)}
+			{rows.length === 0 && <Empty text={loading ? "Loading your notes…" : "No notes yet."} />}
+			{drawn}
 		</div>
 	);
-}
+});
 
 function TagTree({ tags, onPick }: { tags: Notes.VaultIndex["tags"]; onPick: (t: string) => void }) {
 	const list = Object.values(tags).sort((a, b) => a.tag.localeCompare(b.tag));
@@ -1909,7 +2200,8 @@ function ConnectionsPanel({
 	path: string;
 	meta: Notes.NoteMeta | null;
 	index: Notes.VaultIndex;
-	indexKey: string;
+	/** A new index: the vault changed. */
+	indexKey: object;
 	showRelated: boolean;
 	relatedEdges: readonly Notes.RelatedEdge[];
 	onOpenNote: (path: string, opts?: { line?: number; sub?: string | null }) => void;
@@ -1919,27 +2211,32 @@ function ConnectionsPanel({
 }) {
 	const [back, setBack] = useState<{ linked: { path: string; title: string; hits: { line: number; snippet: string }[] }[]; mentions: { path: string; line: number; snippet: string }[] } | null>(null);
 	const [related, setRelated] = useState<{ path: string; title: string; score: number }[] | null>(null);
+	const shownFor = useRef<{ path: string; at: number } | null>(null);
 	useEffect(() => {
-		let alive = true;
-		setBack(null);
-		fetch(`/api/notes/backlinks?path=${encodeURIComponent(path)}`)
-			.then((r) => r.json())
-			.then((b) => alive && setBack(b))
-			.catch(() => alive && setBack({ linked: [], mentions: [] }));
-		return () => {
-			alive = false;
+		const load = () => {
+			shownFor.current = { path, at: Date.now() };
+			const q = encodeURIComponent(path);
+			// A newer index does not void an answer on its way; another note does.
+			const current = () => shownFor.current?.path === path;
+			fetch(`/api/notes/backlinks?path=${q}`)
+				.then((r) => r.json())
+				.then((b) => current() && setBack(b))
+				.catch(() => current() && setBack((old) => old ?? { linked: [], mentions: [] }));
+			fetch(`/api/notes/related?path=${q}`)
+				.then((r) => r.json())
+				.then((b: { related?: { path: string; title: string; score: number }[] }) => current() && setRelated(b.related ?? []))
+				.catch(() => current() && setRelated((old) => old ?? []));
 		};
-	}, [path, indexKey]);
-	useEffect(() => {
-		let alive = true;
-		setRelated(null);
-		fetch(`/api/notes/related?path=${encodeURIComponent(path)}`)
-			.then((r) => r.json())
-			.then((b: { related?: { path: string; title: string; score: number }[] }) => alive && setRelated(b.related ?? []))
-			.catch(() => alive && setRelated([]));
-		return () => {
-			alive = false;
-		};
+		if (shownFor.current?.path !== path) {
+			setBack(null);
+			setRelated(null);
+			load();
+			return;
+		}
+		// Both read every note on the server, and each save changes the vault:
+		// for the note already shown, refresh at most every 30 s, in place.
+		const timer = setTimeout(load, Math.max(0, 30_000 - (Date.now() - shownFor.current.at)));
+		return () => clearTimeout(timer);
 	}, [path, indexKey]);
 	const outgoing = dedupe(meta?.links ?? []);
 	const shared = useMemo(() => sharedByTag(index.notes, path), [index, path]);

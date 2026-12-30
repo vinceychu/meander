@@ -49,7 +49,7 @@
  * the composition root (src/server/stores.ts) wires the fs adapters in.
  */
 
-import { randomBytes } from "node:crypto";
+import { randomHex } from "./random-id.ts";
 import type { CoverageEntry,
 } from "./contracts/graph.ts";
 import type {
@@ -90,13 +90,13 @@ export interface GraphWriteDeps extends GraphDeps, GraphLedgers {}
 
 /** "n_" + 12 hex chars (contracts.ts GraphNode.id — store-assigned). */
 function newGraphNodeId(): string {
-	return `n_${randomBytes(6).toString("hex")}`;
+	return `n_${randomHex(6)}`;
 }
 
 /** "arg_" + 12 hex chars — the implication-node namespace (a chain's id
  *  IS its derived node's id; collision-free with n_ by construction). */
 function newGraphChainId(): string {
-	return `arg_${randomBytes(6).toString("hex")}`;
+	return `arg_${randomHex(6)}`;
 }
 
 /** A chain's merge key: sorted premises + conclusion — the identity an
