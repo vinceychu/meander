@@ -30,6 +30,18 @@ describe("serve mode", () => {
 		assert.equal(serve.readServeUrl(dir), null);
 	});
 
+	it("an update waits for a quiet spell, but not forever", async () => {
+		const run = async (used: (min: number) => boolean) => {
+			let t = 0;
+			const why = await serve.waitUntilIdle(async () => used(t / 60_000), { now: () => t, sleep: async (ms: number) => void (t += ms) });
+			return [why, Math.round(t / 60_000)];
+		};
+		assert.deepEqual(await run(() => false), ["idle", 10]);
+		assert.deepEqual(await run((min) => min < 45), ["idle", 55]);
+		assert.deepEqual(await run(() => true), ["waited", 720]);
+		assert.equal(await serve.waitUntilIdle(() => Promise.reject(new Error("down"))), "gone");
+	});
+
 	it("clearServeUrl removes only this process's record", () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-serve-"));
 		fs.writeFileSync(serve.serveFile(dir), JSON.stringify({ url: "http://127.0.0.1:1", pid: -1 }));

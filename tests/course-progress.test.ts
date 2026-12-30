@@ -46,6 +46,7 @@ const {
 	courseDir,
 	deleteCourse,
 	listCourseIds,
+	listCourses,
 	readCachedPage,
 	readCourse,
 	readProgress,
@@ -308,5 +309,40 @@ describe("the store", () => {
 		deleteCourse("cs50x");
 		assert.equal(readCourse("cs50x"), null);
 		assert.ok(!fs.existsSync(courseDir("cs50x")));
+	});
+});
+
+describe("damaged course files", () => {
+	const course = (id: string): Course => ({ id, title: id, source: "", createdAt: "2026-01-01", updatedAt: "2026-01-01", settings: defaultCourseSettings(), units: [] });
+
+	it("one malformed plan does not break the course list", () => {
+		writeCourse(course("good"));
+		writeCourse({ ...course("bad"), units: [null] } as unknown as Course);
+		assert.equal(readCourse("bad"), null);
+		assert.ok(listCourses().some((c) => c.id === "good"));
+		deleteCourse("good");
+		deleteCourse("bad");
+	});
+
+	it("an update never erases a damaged progress file", () => {
+		writeCourse(course("torn"));
+		fs.writeFileSync(path.join(courseDir("torn"), "progress.json"), '{"u/p1": {"status": "pas');
+		updateProgress("torn", { unitId: "u", problemId: "p2", status: "passed" });
+		const kept = fs.readdirSync(courseDir("torn")).filter((f) => f.startsWith("progress.json.damaged-"));
+		assert.equal(kept.length, 1);
+		assert.match(fs.readFileSync(path.join(courseDir("torn"), kept[0]!), "utf-8"), /u\/p1/);
+		assert.equal(readProgress("torn")["u/p2"]?.status, "passed");
+		deleteCourse("torn");
+	});
+
+	it("an unreadable progress file refuses the update", () => {
+		writeCourse(course("locked"));
+		fs.mkdirSync(path.join(courseDir("locked"), "progress.json"));
+		assert.throws(() => updateProgress("locked", { unitId: "u", problemId: "p" }));
+		deleteCourse("locked");
+	});
+
+	it("a course id can never leave the courses folder", () => {
+		for (const id of ["", ".", "..", "../chats", "a/b", "a\\b"]) assert.throws(() => deleteCourse(id), /Invalid course id/);
 	});
 });

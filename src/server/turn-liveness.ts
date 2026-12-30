@@ -111,3 +111,8 @@ export function isTurnRunning(chatId: string): boolean {
 	}
 	return true;
 }
+
+/** True while any chat's turn is in flight. */
+export function anyTurnRunning(): boolean {
+	return [...inFlight.keys()].some(isTurnRunning);
+}

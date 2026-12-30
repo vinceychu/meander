@@ -74,6 +74,12 @@ describe("scheduling", () => {
 		const late = applyReview(s, "good", T0 + DAY * 3);
 		assert.ok(late.stability > early.stability);
 	});
+	it("repeats in one sitting do not push the next review out", () => {
+		let s = applyReview(initialState("n", T0), "easy", T0 + DAY);
+		const afterOne = s.stability;
+		for (let i = 1; i <= 3; i++) s = applyReview(s, "easy", T0 + DAY + i * 10 * 60_000);
+		assert.ok(s.stability < afterOne * 1.05, `${afterOne} -> ${s.stability}`);
+	});
 	it("good streaks push the next review out to weeks", () => {
 		let s = initialState("n", T0);
 		let at = T0;
@@ -101,6 +107,15 @@ describe("evidence from practice records", () => {
 				["n_b", "easy", T0 + 1000],
 			],
 		);
+	});
+	it("a target named twice counts once", () => {
+		const msgs = [
+			assistantCall("p1", "problem", { target: ["n_a", "n_a"] }, T0),
+			result("p1"),
+			assistantCall("c1", "conclude", { outcome: "solved", rung: null }, T0),
+			result("c1"),
+		];
+		assert.equal(reviewEventsFromMessages("c", msgs).length, 1);
 	});
 	it("errored calls and untagged problems produce nothing", () => {
 		const msgs = [

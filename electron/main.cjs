@@ -1092,9 +1092,16 @@ async function serveMain() {
 	log(`serve: up on ${url}`);
 
 	setupAutoUpdater();
-	// Headless: install as soon as an update is downloaded; systemd restarts us.
-	autoUpdater?.on("update-downloaded", () => {
-		log("serve: update downloaded — installing and exiting for restart");
+	// Headless: an update waits until nobody is using this server, then
+	// installs; systemd restarts us.
+	let updateQueued = false;
+	autoUpdater?.on("update-downloaded", async () => {
+		if (updateQueued) return;
+		updateQueued = true;
+		log("serve: update downloaded — queued until the app is idle");
+		const why = await serveMode.waitUntilIdle(() => serveMode.askInUse(url));
+		if (stopping) return;
+		log(`serve: installing the update and exiting for restart (${why})`);
 		const child = serverProcess;
 		stopping = true;
 		serverProcess = null;
@@ -1122,7 +1129,11 @@ async function serveMain() {
 	setInterval(() => checkForUpdates(), UPDATE_CHECK_INTERVAL_MS);
 	// The desktop app may update the shared AppImage first: restart onto it.
 	if (process.env.APPIMAGE) {
-		serveMode.watchReplaced(process.env.APPIMAGE, () => {
+		serveMode.watchReplaced(process.env.APPIMAGE, async () => {
+			if (!stopping) {
+				log("serve: the app file was updated — restarting once the app is idle");
+				await serveMode.waitUntilIdle(() => serveMode.askInUse(url));
+			}
 			log("serve: the app file was updated — exiting for restart");
 			// An update install may already have stopped the server (and set
 			// `stopping`), so stopAndExit would no-op: exit directly then.

@@ -20,7 +20,8 @@
  *     taught idea is reviewed the next day, exactly like a new Anki card.
  *   - A successful review MULTIPLIES stability. The multiplier grows with
  *     ease and with how much had been forgotten (recalling at 60% teaches
- *     the memory more than recalling at 99% — the spacing effect).
+ *     the memory more than recalling at 99% — the spacing effect), scaled
+ *     down when the review comes before it was due.
  *   - A lapse (gave up / moved on / dismissed) cuts stability hard and
  *     makes the proposition harder (lower ease) from then on.
  *
@@ -109,8 +110,9 @@ export function reviewEventsFromMessages(chatId: string, messages: readonly LhMe
 			if (block.type !== "toolCall" || !block.id || !clean.has(block.id)) continue;
 			const args = (block.arguments ?? {}) as Record<string, unknown>;
 			if (block.name === PRACTICE_PROBLEM_TOOL) {
+				// A target named twice is still one review.
 				activeTargets = Array.isArray(args.target)
-					? args.target.filter((t): t is string => typeof t === "string")
+					? [...new Set(args.target.filter((t): t is string => typeof t === "string"))]
 					: [];
 			} else if (block.name === PRACTICE_CONCLUDE_TOOL) {
 				const grade = gradeFromConclude(args.outcome, args.rung);
@@ -167,7 +169,11 @@ export function applyReview(state: ReviewState, grade: ReviewGrade, at: number):
 		// The spacing effect: the more had decayed, the bigger the gain.
 		const spacingBonus = 1 + (1 - recall) * 2;
 		const growth = Math.max(1.2, ease * gradeFactor * spacingBonus);
-		stability = Math.min(3650, stability * growth);
+		// A review earns its growth by waiting: one at the due date gets all of
+		// it, a repeat minutes later almost none. Otherwise three problems on
+		// one idea in a sitting would push its next review out by a month.
+		const waited = Math.min(1, elapsedDays / Math.max(stability, 0.01));
+		stability = Math.min(3650, stability * (1 + (growth - 1) * waited));
 	}
 	return {
 		...state,
