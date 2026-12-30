@@ -47,7 +47,8 @@ PUSH_URL=${MEANDER_PUSH_URL:-}
 [ -z "$PUSH_URL" ] && grep -q "^Host github-meander" "$HOME/.ssh/config" 2>/dev/null && PUSH_URL=git@github-meander:vinceychu/meander.git
 [ -n "$PUSH_URL" ] && git remote set-url --push origin "$PUSH_URL"
 git merge --abort >/dev/null 2>&1; git reset -q --hard; git clean -qfdx -e node_modules
-git fetch -q origin main --tags || { notify "fetch failed" high; exit 1; }
+# No tags: LearnHarness and Meander both have a v0.8.0, and a clash fails the fetch.
+git fetch -q --no-tags origin main || { notify "fetch failed" high; exit 1; }
 git checkout -q -B main origin/main
 # Same Node major as CI (release.yml), so a gate never fails here for a
 # reason GitHub wouldn't hit. Fetched once into ~/.local/nodes/<major>.
