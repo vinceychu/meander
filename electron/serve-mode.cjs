@@ -212,4 +212,12 @@ function watchReplaced(file, onReplaced, everyMs = 60_000) {
 	return () => clearInterval(t);
 }
 
-module.exports = { isTailnetUrl, peerUrls, rememberedBrain, rememberBrain, findTailnetBrain, shareLocalKeys, DEFAULT_PORT, serveFile, servePort, writeServeUrl, clearServeUrl, readServeUrl, isUp, attachableServer, watchReplaced };
+/** The systemd unit points TMPDIR at a folder outside /tmp because the
+ *  AppImage unpacks there and runs from it: systemd-tmpfiles empties /tmp
+ *  after 10 days, which deleted the CSS/JS under a running server (2026-12-30).
+ *  Once unpacked, drop it, or sandboxed tools inherit a read-only TMPDIR. */
+function dropUnpackTmpdir(env = process.env) {
+	if (env.TMPDIR && env.APPDIR?.startsWith(`${env.TMPDIR.replace(/\/+$/, "")}/`)) delete env.TMPDIR;
+}
+
+module.exports = { dropUnpackTmpdir, isTailnetUrl, peerUrls, rememberedBrain, rememberBrain, findTailnetBrain, shareLocalKeys, DEFAULT_PORT, serveFile, servePort, writeServeUrl, clearServeUrl, readServeUrl, isUp, attachableServer, watchReplaced };

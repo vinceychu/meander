@@ -5,9 +5,13 @@ After=network-online.target
 [Service]
 # The installed app in server-only mode (electron/serve-mode.cjs). It updates
 # itself and exits; systemd then restarts it on the new version.
-# No libfuse2 on newer Ubuntu: unpack to /tmp and run (still auto-updates;
-# the updater reads $APPIMAGE, which the runtime sets).
+# No libfuse2 on newer Ubuntu: unpack and run (still auto-updates; the
+# updater reads $APPIMAGE, which the runtime sets). Unpack outside /tmp:
+# systemd-tmpfiles deletes files there after 10 days, under the running app.
 Environment=APPIMAGE_EXTRACT_AND_RUN=1
+Environment=TMPDIR=%h/.cache/meander-run
+ExecStartPre=/bin/mkdir -p %h/.cache/meander-run
+ExecStartPre=-/bin/sh -c 'rm -rf "$HOME"/.cache/meander-run/appimage_extracted_*'
 # A server orphaned by a hard kill would hold the port forever and block
 # every update; free it first (scripts/meander-reclaim-port.sh).
 ExecStartPre=-%h/.local/share/meander/meander-reclaim-port.sh 8710

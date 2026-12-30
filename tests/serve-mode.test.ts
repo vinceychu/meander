@@ -112,3 +112,12 @@ describe("shared brain over Tailscale", () => {
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 });
+
+it("serve drops the unpack TMPDIR, but keeps one the owner set", () => {
+	const unpacked: NodeJS.ProcessEnv = { NODE_ENV: "test", TMPDIR: "/home/o/.cache/meander-run", APPDIR: "/home/o/.cache/meander-run/appimage_extracted_1" };
+	serve.dropUnpackTmpdir(unpacked);
+	assert.equal(unpacked.TMPDIR, undefined);
+	const own: NodeJS.ProcessEnv = { NODE_ENV: "test", TMPDIR: "/scratch", APPDIR: "/tmp/appimage_extracted_1" };
+	serve.dropUnpackTmpdir(own);
+	assert.equal(own.TMPDIR, "/scratch");
+});
