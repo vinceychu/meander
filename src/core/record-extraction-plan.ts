@@ -1,5 +1,5 @@
 /** Internal plugin-record planner. Native graph extraction has its own projection. */
-import { createHash } from "node:crypto";
+import { sha256Hex as digest } from "./sha256.ts";
 import type { CoverageEntry } from "./contracts/graph.ts";
 import { copyImmutableData } from "./immutable-data.ts";
 import { selectedPracticeHistoryOf, type LhMessage } from "./native-messages.ts";
@@ -18,8 +18,6 @@ export interface RecordTranscript {
 }
 
 type PlannedBatch = Pick<PluginRecordBatch, "batchId" | "messages" | "context">;
-
-const digest = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 // The input is decoded saved JSON, not provider events or arbitrary plugin objects.
 // Sort object keys recursively; array order and exact text are evidence.

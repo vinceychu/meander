@@ -226,6 +226,23 @@ function freePort() {
 	});
 }
 
+/** This app's own server keeps its port between launches. The page's storage,
+ *  unsaved notes included, belongs to the address: a new port is an empty one. */
+async function ownPort() {
+	const file = path.join(app.getPath("userData"), "server-port");
+	const free = (port) => new Promise((resolve) => {
+		const srv = net.createServer();
+		srv.once("error", () => resolve(false));
+		srv.listen(port, "127.0.0.1", () => srv.close(() => resolve(true)));
+	});
+	let saved = 0;
+	try { saved = Number(fs.readFileSync(file, "utf8")); } catch { /* First launch. */ }
+	if (Number.isInteger(saved) && saved > 1023 && saved < 65536 && await free(saved)) return saved;
+	const port = await freePort();
+	try { fs.writeFileSync(file, String(port)); } catch { /* A new one next time. */ }
+	return port;
+}
+
 /** BYOK keys: auth.json in userData, flat {VAR: value} map, 0600 —
  *  SERVER-MANAGED since the auth-keys wave (2026-09-19). This shell no
  *  longer reads or injects it: the child gets LH_AUTH_FILE below and does
@@ -472,6 +489,16 @@ function createWindow(url, beforeLoad) {
 		else if (input.key === "0") applyZoom(win, 1);
 		else return;
 		event.preventDefault();
+	});
+
+	// The page died (out of memory, a Chromium bug): bring it back. Notes
+	// restore their unsaved text. Three times in a minute means it is stuck.
+	let crashes = [];
+	win.webContents.on("render-process-gone", (_event, details) => {
+		log(`page process gone: ${details.reason} (exit ${details.exitCode})`);
+		if (details.reason === "clean-exit" || win.isDestroyed()) return;
+		crashes = [...crashes.filter((at) => Date.now() - at < 60_000), Date.now()];
+		if (crashes.length <= 3) win.webContents.reload();
 	});
 
 	win.once("ready-to-show", () => win.show());
@@ -1198,7 +1225,7 @@ async function main() {
 		if (attachedServer) void serveMode.shareLocalKeys(attachedServer, AUTH_FILE(), { log }).catch((e) => log(`sharing keys failed: ${e}`));
 	}
 	const external = devUrl ?? attachedServer;
-	const url = external ?? `http://127.0.0.1:${await freePort()}`;
+	const url = external ?? `http://127.0.0.1:${await ownPort()}`;
 	if (!external) {
 		desktopAPISecret = randomBytes(32).toString("hex");
 		const ownedOrigin = new URL(url).origin;

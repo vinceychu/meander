@@ -35,6 +35,8 @@ export default defineConfig([
 		},
 		rules: {
 			...nextPlugin.configs.recommended.rules,
+			"no-restricted-globals": ["error", { name: "prompt", message: "Electron has no window.prompt(): the button does nothing in the desktop app. Use askName() from components/notes/ask-name." }],
+			"no-restricted-properties": ["error", { object: "window", property: "prompt", message: "Electron has no window.prompt(). Use askName() from components/notes/ask-name." }],
 			"import/no-restricted-paths": [
 				"error",
 				{
@@ -69,6 +71,12 @@ export default defineConfig([
 					],
 				},
 			],
+		},
+	},
+	{
+		files: ["src/core/**/*.ts"],
+		rules: {
+			"no-restricted-imports": ["error", { patterns: [{ group: ["node:*", "crypto", "buffer", "stream", "util"], message: "src/core also runs in the browser, where a Node module becomes a large polyfill in the script every page loads. Hash with ./sha256.ts, make ids with ./random-id.ts." }] }],
 		},
 	},
 ]);

@@ -17,7 +17,7 @@ import { courseCompletion, nextStep, type Course, type ChatKind, type CourseProg
 export const PAPER_URL = "https://vincentychu.com/paper/";
 
 type ChatRow = { id: string; title: string; updatedAt: string; kind: ChatKind; messageCount: number; pendingQuestion?: boolean };
-type NoteRow = { path: string; title: string; mtime: number; folder: string };
+type NoteRow = { path: string; title: string; mtime: number };
 
 function ago(iso: string | number) {
 	const t = typeof iso === "number" ? iso : Date.parse(iso);
@@ -62,11 +62,7 @@ export function MobileHome() {
 			const c = d?.courses?.[0]; if (!c) return;
 			const det = await j(`/api/courses/${c.id}`); if (live && det?.course) setCourse(det);
 		});
-		void j("/api/notes").then((d) => {
-			const rows = ((d?.index?.notes ?? []) as NoteRow[]).filter((n) => n.path.startsWith("Brain/notes/"))
-				.sort((a, b) => b.mtime - a.mtime).slice(0, 4);
-			if (live) setNotes(rows);
-		});
+		void j("/api/notes/recent?folder=Brain/notes/&limit=4").then((d) => live && setNotes(d?.notes ?? []));
 		return () => { live = false; };
 	}, []);
 

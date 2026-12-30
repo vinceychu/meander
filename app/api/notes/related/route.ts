@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 export function GET(req: Request) {
 	const url = new URL(req.url);
 	if (url.searchParams.get("edges") === "1") {
-		return Response.json({ edges: notesRelatedEdges(), threshold: Notes.RELATED_EDGE_THRESHOLD });
+		const edges = notesRelatedEdges();
+		return Response.json({ edges: edges ?? [], tooLarge: edges === null, threshold: Notes.RELATED_EDGE_THRESHOLD });
 	}
 	const path = Notes.cleanNotePath(url.searchParams.get("path"));
 	if (!path) return Response.json({ error: "Invalid path" }, { status: 400 });

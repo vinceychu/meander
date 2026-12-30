@@ -472,6 +472,8 @@ export class LinkResolver {
 	private byPath = new Map<string, string>();
 	private byName = new Map<string, string[]>();
 	private byAlias = new Map<string, string>();
+	/** byPath by last segment, for partial paths. Made when first needed. */
+	private byEnd: Map<string, [string, string][]> | null = null;
 
 	constructor(files: readonly { path: string }[], aliases: readonly { path: string; aliases: string[] }[] = []) {
 		for (const f of files) {
@@ -506,7 +508,16 @@ export class LinkResolver {
 		} else {
 			// Partial path: match the suffix.
 			const suffix = "/" + lower.replace(/\.md$/, "");
-			for (const [k, v] of this.byPath) if (k.endsWith(suffix) && (isNotePath(v) ? !k.endsWith(".md") : true)) return v;
+			if (!this.byEnd) {
+				this.byEnd = new Map();
+				for (const e of this.byPath) {
+					const end = basename(e[0]);
+					const list = this.byEnd.get(end);
+					if (list) list.push(e);
+					else this.byEnd.set(end, [e]);
+				}
+			}
+			for (const [k, v] of this.byEnd.get(basename(suffix)) ?? []) if (k.endsWith(suffix) && (isNotePath(v) ? !k.endsWith(".md") : true)) return v;
 		}
 		return this.byAlias.get(lower) ?? null;
 	}
@@ -559,33 +570,21 @@ export function analyzeNote(file: VaultFile, text: string): Omit<NoteMeta, "link
 	};
 }
 
-export function buildIndex(files: readonly VaultFile[], read: (path: string) => string | null): VaultIndex {
-	const analyzed = files
-		.filter((f) => isNotePath(f.path))
-		.map((f) => {
-			const text = read(f.path);
-			return text === null ? null : analyzeNote(f, text);
-		})
-		.filter((x): x is NonNullable<typeof x> => x !== null);
-	const resolver = new LinkResolver(files, analyzed);
-	const backlinks: Record<string, string[]> = {};
-	const unresolved: Record<string, string[]> = {};
-	const tags: Record<string, { tag: string; count: number }> = {};
-	const notes: NoteMeta[] = analyzed.map(({ rawLinks, ...n }) => {
-		const links = rawLinks.map((l) => {
-			const path = l.target ? resolver.resolve(l.target, n.path) : n.path;
-			return { ...l, path };
-		});
-		for (const l of links) {
+/** The vault-wide maps, from the notes alone. */
+export function vaultMaps(notes: readonly NoteMeta[]): Pick<VaultIndex, "backlinks" | "tags" | "unresolved"> {
+	const backlinks = new Map<string, Set<string>>();
+	const unresolved = new Map<string, Set<string>>();
+	const tags: VaultIndex["tags"] = {};
+	const add = (map: Map<string, Set<string>>, key: string, path: string) => {
+		const set = map.get(key);
+		if (set) set.add(path);
+		else map.set(key, new Set([path]));
+	};
+	for (const n of notes) {
+		for (const l of n.links) {
 			if (l.path) {
-				if (l.path === n.path) continue;
-				const list = (backlinks[l.path] ??= []);
-				if (!list.includes(n.path)) list.push(n.path);
-			} else if (l.target) {
-				const key = l.target;
-				const list = (unresolved[key] ??= []);
-				if (!list.includes(n.path)) list.push(n.path);
-			}
+				if (l.path !== n.path) add(backlinks, l.path, n.path);
+			} else if (l.target) add(unresolved, l.target, n.path);
 		}
 		for (const t of n.tags) {
 			// Nested tags count toward every ancestor (#a/b → a, a/b).
@@ -596,17 +595,42 @@ export function buildIndex(files: readonly VaultFile[], read: (path: string) => 
 				tags[k] = { tag: tags[k]?.tag ?? sub, count: (tags[k]?.count ?? 0) + 1 };
 			}
 		}
-		return { ...n, links };
-	});
+	}
+	const lists = (map: Map<string, Set<string>>) => Object.fromEntries([...map].map(([k, v]) => [k, [...v]]));
+	return { backlinks: lists(backlinks), tags, unresolved: lists(unresolved) };
+}
+
+export type AnalyzedNote = ReturnType<typeof analyzeNote>;
+
+/** Resolve a note's links. Returns `prev` itself when nothing about it changed. */
+export function linkNote({ rawLinks, ...n }: AnalyzedNote, resolver: LinkResolver, prev?: NoteMeta): NoteMeta {
+	const paths = rawLinks.map((l) => (l.target ? resolver.resolve(l.target, n.path) : n.path));
+	if (prev && prev.links.length === paths.length && paths.every((p, i) => p === prev.links[i]!.path)) return prev;
+	return { ...n, links: rawLinks.map((l, i) => ({ ...l, path: paths[i]! })) };
+}
+
+export function vaultFolders(files: readonly VaultFile[]): string[] {
 	const folders = new Set<string>();
 	for (const f of files) {
 		let d = dirname(f.path);
-		while (d) {
+		while (d && !folders.has(d)) {
 			folders.add(d);
 			d = dirname(d);
 		}
 	}
-	return { notes, files: [...files], folders: [...folders].sort(), backlinks, tags, unresolved };
+	return [...folders].sort();
+}
+
+export function buildIndex(files: readonly VaultFile[], read: (path: string) => string | null): VaultIndex {
+	const analyzed: AnalyzedNote[] = [];
+	for (const f of files) {
+		if (!isNotePath(f.path)) continue;
+		const text = read(f.path);
+		if (text !== null) analyzed.push(analyzeNote(f, text));
+	}
+	const resolver = new LinkResolver(files, analyzed);
+	const notes = analyzed.map((a) => linkNote(a, resolver));
+	return { notes, files: [...files], folders: vaultFolders(files), ...vaultMaps(notes) };
 }
 
 /**
@@ -642,9 +666,11 @@ export function unlinkedMentions(
 	const names = [title, ...aliases].filter((n) => n.length >= 3);
 	if (!names.length) return [];
 	const re = new RegExp(`(^|[^\\p{L}\\p{N}])(${names.map(escapeRe).join("|")})(?=$|[^\\p{L}\\p{N}])`, "iu");
+	// Most notes never name it: find those out before the costly masking.
+	const named = new RegExp(names.map(escapeRe).join("|"), "iu");
 	const out: { path: string; line: number; snippet: string }[] = [];
 	for (const n of notes) {
-		if (n.path === self) continue;
+		if (n.path === self || !named.test(n.text)) continue;
 		const masked = maskCode(parseFrontmatter(n.text).present ? n.text.replace(/^---[\s\S]*?\n---/, (m) => m.replace(/[^\n]/g, " ")) : n.text)
 			.replace(/!?\[\[[^\]]*\]\]/g, (m) => " ".repeat(m.length))
 			.replace(/\[[^\]]*\]\([^)]*\)/g, (m) => " ".repeat(m.length));
@@ -859,10 +885,67 @@ export function relatedEdges(docs: readonly RelatedDoc[], threshold = RELATED_ED
 	return edgesFromVectors(buildVectors(docs), threshold);
 }
 
-/** One vector build for both the panel (per note) and the dashed edges. */
-export function relateVault(docs: readonly RelatedDoc[], threshold = RELATED_EDGE_THRESHOLD): { edges: RelatedEdge[]; rank: (path: string, limit?: number) => RelatedHit[] } {
-	const vecs = buildVectors(docs);
-	return { edges: edgesFromVectors(vecs, threshold), rank: (path, limit = 5) => topFromVectors(vecs, path, limit) };
+/**
+ * The panel's ranking (the same scores as rankRelated), kept current note by
+ * note: a save changes one note, and a large vault takes seconds to count anew.
+ */
+export class RelatedIndex {
+	private docs = new Map<string, RelatedDoc & { terms: [string, number][] }>();
+	private df = new Map<string, number>();
+
+	update(docs: readonly RelatedDoc[]): void {
+		const live = new Set(docs.map((d) => d.path));
+		for (const [path, d] of this.docs) if (!live.has(path)) {
+			this.count(d.terms, -1);
+			this.docs.delete(path);
+		}
+		for (const d of docs) {
+			const old = this.docs.get(d.path);
+			if (old && old.text === d.text && old.title === d.title) continue;
+			if (old) this.count(old.terms, -1);
+			const terms = [...termCounts(d.title, d.text)].map(([term, tf]): [string, number] => [term, 1 + Math.log(tf)]);
+			this.count(terms, 1);
+			this.docs.set(d.path, { ...d, terms });
+		}
+	}
+
+	private count(terms: readonly [string, number][], by: number): void {
+		for (const [term] of terms) {
+			const n = (this.df.get(term) ?? 0) + by;
+			if (n) this.df.set(term, n);
+			else this.df.delete(term);
+		}
+	}
+
+	rank(path: string, limit = 5): RelatedHit[] {
+		const self = this.docs.get(path);
+		if (!self) return [];
+		const idf = new Map<string, number>();
+		for (const [term, n] of this.df) idf.set(term, Math.log((this.docs.size + 1) / (n + 1)) + 1);
+		const mine = new Map<string, number>();
+		let myNorm = 0;
+		for (const [term, tf] of self.terms) {
+			const w = tf * idf.get(term)!;
+			mine.set(term, w);
+			myNorm += w * w;
+		}
+		const hits: RelatedHit[] = [];
+		for (const d of this.docs.values()) {
+			if (d === self) continue;
+			let dot = 0, norm = 0;
+			for (const [term, tf] of d.terms) {
+				const w = tf * idf.get(term)!;
+				norm += w * w;
+				const m = mine.get(term);
+				if (m) dot += m * w;
+			}
+			if (dot > 0) hits.push({ path: d.path, score: dot / Math.sqrt(norm * myNorm) });
+		}
+		return hits
+			.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
+			.slice(0, limit)
+			.map((h) => ({ path: h.path, score: roundScore(h.score) }));
+	}
 }
 
 function findRelatedHeading(lines: readonly string[]): number {

@@ -7,6 +7,7 @@
  * a result limit with its notice (1.14). Cells edit the note's frontmatter
  * in place; dragging a kanban card to another column sets the group property.
  */
+import { askName } from "./ask-name";
 import { useMemo, useState } from "react";
 import { ArrowDownIcon, ArrowUpIcon, EyeOffIcon, FilterIcon, LayoutGridIcon, PlusIcon, SearchIcon, SquareKanbanIcon, TableIcon, Trash2Icon, XIcon } from "lucide-react";
 import { Notes } from "@/src/core";
@@ -110,8 +111,8 @@ export function BaseView({
 						key={i}
 						type="button"
 						onClick={() => setViewIdx(i)}
-						onDoubleClick={() => {
-							const name = prompt("Rename view", v.name);
+						onDoubleClick={async () => {
+							const name = (await askName({ title: "Rename view", initial: v.name }))?.name;
 							if (name) onConfig({ ...config, views: config.views.map((x, j) => (j === i ? { ...x, name } : x)) });
 						}}
 						className={cn("flex items-center gap-1 rounded-md px-2 py-1", i === viewIdx ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60")}
@@ -322,8 +323,8 @@ export function BaseView({
 										<button
 											type="button"
 											className="w-fit rounded px-1 text-muted-foreground hover:bg-accent"
-											onClick={() => {
-												const k = prompt("New column (value of the group property)");
+											onClick={async () => {
+												const k = (await askName({ title: "New column", placeholder: "Value of the group property", action: "Add" }))?.name;
 												if (k) setView({ groupOrder: [...(view.groupOrder ?? result.groups!.map((g) => g.key)), k] });
 											}}
 										>
@@ -351,8 +352,8 @@ export function BaseView({
 							<button
 								type="button"
 								className="w-fit rounded px-1 text-muted-foreground hover:bg-accent"
-								onClick={() => {
-									const name = prompt("Formula name")?.trim().replace(/\W+/g, "_");
+								onClick={async () => {
+									const name = (await askName({ title: "Formula name", action: "Add" }))?.name.replace(/\W+/g, "_");
 									if (name) onConfig({ ...config, formulas: { ...config.formulas, [name]: "file.words" }, views: config.views.map((v, i) => (i === viewIdx ? { ...v, columns: [...v.columns, `formula.${name}`] } : v)) });
 								}}
 							>
