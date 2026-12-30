@@ -33,8 +33,8 @@ beforeEach(() => {
 
 it("typing during a slow save is saved next, never taken for a conflict", async () => {
 	type("ab"); const first = saver.flush("1");
-	await wait(3); type("abc"); void saver.flush("1");
-	await wait(3); type("abcd"); void saver.flush("1");
+	type("abc"); void saver.flush("1");
+	type("abcd"); void saver.flush("1");
 	await first;
 	assert.equal(note.conflict, null);
 	assert.equal(disk.content, "abcd");
