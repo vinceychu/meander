@@ -5,7 +5,7 @@ import { after, afterEach, it } from "node:test";
 import { createRoot, type Root } from "react-dom/client";
 import { parseHTML } from "linkedom";
 import { ChainTableOverlay } from "../components/chain-table.tsx";
-import { MermaidOverlay } from "../components/session-overlay.tsx";
+import { MermaidOverlay, type TikzFocus } from "../components/session-overlay.tsx";
 import { PlanPopup } from "../components/plan-block.tsx";
 import { HostDialog } from "../components/host-dialog.tsx";
 import { InteractionLayersProvider, useInteractionLayers, type InteractionLayersController } from "../components/interaction-layers.tsx";
@@ -53,6 +53,37 @@ async function click(id: string) {
 	await act(async () => { target.click(); });
 }
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"></svg>';
+
+it("the TikZ cover returns focus only after dismissal to an eligible opener", async () => {
+	const signal = new AbortController();
+	const copiedSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	function Harness() {
+		const [tikz, setTikz] = useState<TikzFocus | null>(null);
+		return <>
+			<button data-testid="tikz-opener" type="button" onClick={({ currentTarget: opener }) => {
+				setTikz({ instance: 1, svg: copiedSvg, width: 960, height: 480, signal: signal.signal, opener });
+			}}>Expand diagram</button>
+			{tikz && <MermaidOverlay tikz={tikz} onClose={() => setTikz(null)} />}
+		</>;
+	}
+	await mount(<Harness />);
+	const opener = document.querySelector<HTMLElement>('[data-testid="tikz-opener"]')!;
+	const overlay = () => document.querySelector<HTMLElement>('[data-testid="mermaid-overlay"]');
+	opener.focus();
+	await click("tikz-opener");
+	const frame = overlay()!;
+	assert.equal(document.activeElement, frame);
+	assert.ok(frame.contains(copiedSvg), "the captured SVG is shown in the cover");
+	assert.equal((await escape(frame)).defaultPrevented, true);
+	assert.equal(overlay(), null);
+	assert.equal(document.activeElement, opener);
+
+	await click("tikz-opener");
+	assert.ok(overlay());
+	await act(async () => signal.abort());
+	assert.equal(overlay(), null);
+	assert.notEqual(document.activeElement, opener, "retirement is not a user dismissal");
+});
 for (const kind of ["chains", "diagram", "plan"] as const) {
 	it(`${kind} retains content-area bounds, sidebar eligibility and its existing focus policy`, async () => {
 		let closes = 0;
@@ -97,6 +128,52 @@ for (const kind of ["chains", "diagram", "plan"] as const) {
 		assert.equal(closes, beforeClick + 1, "the one close control invokes the supplied callback once");
 	});
 }
+
+it("pans from a linked Plan node without following the click at the end of the drag", async () => {
+	const messages = [{ parts: [{ type: "tool-plan_init", state: "output-available",
+		output: { ok: true, tree: { nodes: [{ id: "a", title: "Alpha" }], edges: [], version: 1 } },
+	}] }];
+	const href = "#message-teaching";
+	let followed: string | undefined;
+	function LinkedPlan() {
+		const [open, setOpen] = useState(true);
+		return open && <PlanPopup messages={messages} onClose={() => setOpen(false)}
+			nodeLink={() => ({ href, label: "Go to teaching step" })}
+			onFollowNode={target => { followed = target; setOpen(false); }} />;
+	}
+	await mount(<LinkedPlan />);
+	const popup = () => document.querySelector('[data-testid="plan-popup"]');
+	const viewport = popup()!.querySelector('[data-plan-viewport]')!;
+	const graph = viewport.firstElementChild as HTMLElement;
+	const link = graph.querySelector("a")!;
+	const node = link.querySelector("[data-testid=plan-node-a] rect")!;
+	// Linkedom doesn't implement capture or synthesize the pointer's click.
+	Object.assign(viewport, { setPointerCapture() {} });
+	Object.assign(link, { setPointerCapture() {} });
+	const fire = async (type: string, x: number, detail = 0) => {
+		const event = new dom.window.Event(type, { bubbles: true, cancelable: true });
+		Object.assign(event, { button: 0, pointerId: 1, clientX: x, clientY: 10, detail });
+		await act(async () => { node.dispatchEvent(event); });
+	};
+
+	const fit = graph.style.transform;
+	await act(async () => { popup()!.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click(); });
+	const zoomed = graph.style.transform;
+	assert.notEqual(zoomed, fit, "zooming above fit enables panning");
+	await fire("pointerdown", 10);
+	await fire("pointermove", 32);
+	await fire("pointerup", 32);
+	await fire("click", 32, 1);
+	assert.notEqual(graph.style.transform, zoomed, "dragging the linked node pans the canvas");
+	assert.ok(popup(), "the synthesized click after a drag does not close Plan");
+	assert.equal(followed, undefined);
+
+	await fire("pointerdown", 32);
+	await fire("pointerup", 32);
+	await fire("click", 32, 1);
+	assert.equal(followed, href, "a stationary click still follows the link");
+	assert.equal(popup(), null);
+});
 
 it("a child popup owns one Escape; a refusing child consumes it without closing the content view", async () => {
 	let closes = 0, popupCloses = 0;

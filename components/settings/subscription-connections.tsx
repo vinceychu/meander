@@ -129,13 +129,12 @@ export function NativeSubscriptionConnection({ providerId, labelClassName, actio
 		{status.error && <p role="alert" className="text-xs text-error">{status.error}</p>}
 	</div>;
 }
-export function SubscriptionConnections({ setup = false }: { setup?: boolean }) {
+export function SubscriptionConnections() {
 	// Providers uses ordinary settings-label typography (settings
-	// normalization: labels text-sm font-medium, actions text-sm). The setup
-	// surface keeps its existing compact labels and actions.
-	const labelClassName = setup ? undefined : "text-sm font-medium text-foreground";
-	const actionClassName = setup ? undefined : "text-sm";
-	return <div className="space-y-3" data-testid="subscription-connections"><ChatGPTConnection setup={setup} labelClassName={labelClassName} actionClassName={actionClassName} />{NATIVE_SUBSCRIPTIONS.map((p) => <NativeSubscriptionConnection key={p.providerId} providerId={p.providerId} labelClassName={labelClassName} actionClassName={actionClassName} />)}</div>;
+	// normalization: labels text-sm font-medium, actions text-sm).
+	const labelClassName = "text-sm font-medium text-foreground";
+	const actionClassName = "text-sm";
+	return <div className="space-y-3" data-testid="subscription-connections"><ChatGPTConnection labelClassName={labelClassName} actionClassName={actionClassName} />{NATIVE_SUBSCRIPTIONS.map((p) => <NativeSubscriptionConnection key={p.providerId} providerId={p.providerId} labelClassName={labelClassName} actionClassName={actionClassName} />)}</div>;
 }
 export function NativeSubscriptionBackgroundAccess({ provider, className }: { provider: string | undefined; className?: string }) {
 	const ui = useContext(Context), descriptor = NATIVE_SUBSCRIPTIONS.find((p) => p.logicalId === provider);
